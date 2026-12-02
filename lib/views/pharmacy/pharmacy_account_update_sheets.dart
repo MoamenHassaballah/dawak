@@ -1,33 +1,59 @@
+import 'package:dawak/models/pharmacy_profile.dart';
+import 'package:dawak/viewmodels/pharmacy_viewmodel.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/views/views_constants/app_text_constants.dart';
+import 'package:dawak/views/widgets/session_expired_dialog.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 
-Future<void> showPharmacyEmailUpdateSheet(
+Future<PharmacyProfile?> showPharmacyEmailUpdateSheet(
   BuildContext context, {
   required String initialEmail,
+  required Future<PharmacyProfileResult> Function(String email) onUpdate,
+  required Future<void> Function() onSessionExpired,
 }) {
-  return showModalBottomSheet<void>(
+  return showModalBottomSheet<PharmacyProfile>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (_) => _PharmacyEmailUpdateSheet(initialEmail: initialEmail),
+    builder: (_) => _PharmacyEmailUpdateSheet(
+      initialEmail: initialEmail,
+      onUpdate: onUpdate,
+      onSessionExpired: onSessionExpired,
+    ),
   );
 }
 
-Future<void> showPharmacyPasswordUpdateSheet(BuildContext context) {
-  return showModalBottomSheet<void>(
+Future<bool?> showPharmacyPasswordUpdateSheet(
+  BuildContext context, {
+  required Future<PharmacyPasswordResult> Function(
+    String currentPassword,
+    String newPassword,
+  )
+  onUpdate,
+  required Future<void> Function() onSessionExpired,
+}) {
+  return showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (_) => const _PharmacyPasswordUpdateSheet(),
+    builder: (_) => _PharmacyPasswordUpdateSheet(
+      onUpdate: onUpdate,
+      onSessionExpired: onSessionExpired,
+    ),
   );
 }
 
 class _PharmacyEmailUpdateSheet extends StatefulWidget {
-  const _PharmacyEmailUpdateSheet({required this.initialEmail});
+  const _PharmacyEmailUpdateSheet({
+    required this.initialEmail,
+    required this.onUpdate,
+    required this.onSessionExpired,
+  });
 
   final String initialEmail;
+  final Future<PharmacyProfileResult> Function(String email) onUpdate;
+  final Future<void> Function() onSessionExpired;
 
   @override
   State<_PharmacyEmailUpdateSheet> createState() =>
@@ -37,7 +63,8 @@ class _PharmacyEmailUpdateSheet extends StatefulWidget {
 class _PharmacyEmailUpdateSheetState extends State<_PharmacyEmailUpdateSheet> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _emailController;
-  bool _showApiNotice = false;
+  bool _isSaving = false;
+  String? _errorMessage;
 
   @override
   void initState() {
@@ -51,12 +78,34 @@ class _PharmacyEmailUpdateSheetState extends State<_PharmacyEmailUpdateSheet> {
     super.dispose();
   }
 
-  void _save() {
-    if (!(_formKey.currentState?.validate() ?? false)) {
+  Future<void> _submit() async {
+    if (_isSaving || !(_formKey.currentState?.validate() ?? false)) {
       return;
     }
+
     FocusScope.of(context).unfocus();
-    setState(() => _showApiNotice = true);
+    setState(() {
+      _isSaving = true;
+      _errorMessage = null;
+    });
+    final result = await widget.onUpdate(_emailController.text.trim());
+    if (!mounted) {
+      return;
+    }
+    setState(() => _isSaving = false);
+
+    if (result.isSuccess && result.profile != null) {
+      Navigator.of(context).pop(result.profile);
+      return;
+    }
+    if (result.failure == PharmacyProfileFailure.unauthorized) {
+      await showSessionExpiredDialog(context, onLogin: widget.onSessionExpired);
+      return;
+    }
+
+    setState(() {
+      _errorMessage = _failureMessage(context, result.failure, result.message);
+    });
   }
 
   @override
@@ -73,7 +122,7 @@ class _PharmacyEmailUpdateSheetState extends State<_PharmacyEmailUpdateSheet> {
               autofocus: true,
               keyboardType: TextInputType.emailAddress,
               textInputAction: TextInputAction.done,
-              onFieldSubmitted: (_) => _save(),
+              onFieldSubmitted: (_) => _submit(),
               decoration: _inputDecoration(
                 context: context,
                 label: 'email',
@@ -91,12 +140,12 @@ class _PharmacyEmailUpdateSheetState extends State<_PharmacyEmailUpdateSheet> {
                 return null;
               },
             ),
-            if (_showApiNotice) ...[
+            if (_errorMessage != null) ...[
               const SizedBox(height: 12),
-              _ApiNotice(message: context.tr('pharmacySecurityApiPending')),
+              _ErrorMessage(message: _errorMessage!),
             ],
             const SizedBox(height: 20),
-            _SheetActions(onSave: _save),
+            _SheetActions(onSave: _submit, isSaving: _isSaving),
           ],
         ),
       ),
@@ -105,7 +154,17 @@ class _PharmacyEmailUpdateSheetState extends State<_PharmacyEmailUpdateSheet> {
 }
 
 class _PharmacyPasswordUpdateSheet extends StatefulWidget {
-  const _PharmacyPasswordUpdateSheet();
+  const _PharmacyPasswordUpdateSheet({
+    required this.onUpdate,
+    required this.onSessionExpired,
+  });
+
+  final Future<PharmacyPasswordResult> Function(
+    String currentPassword,
+    String newPassword,
+  )
+  onUpdate;
+  final Future<void> Function() onSessionExpired;
 
   @override
   State<_PharmacyPasswordUpdateSheet> createState() =>
@@ -119,7 +178,8 @@ class _PharmacyPasswordUpdateSheetState
   final _newPasswordController = TextEditingController();
   bool _obscureCurrentPassword = true;
   bool _obscureNewPassword = true;
-  bool _showApiNotice = false;
+  bool _isSaving = false;
+  String? _errorMessage;
 
   @override
   void dispose() {
@@ -128,12 +188,37 @@ class _PharmacyPasswordUpdateSheetState
     super.dispose();
   }
 
-  void _save() {
-    if (!(_formKey.currentState?.validate() ?? false)) {
+  Future<void> _submit() async {
+    if (_isSaving || !(_formKey.currentState?.validate() ?? false)) {
       return;
     }
+
     FocusScope.of(context).unfocus();
-    setState(() => _showApiNotice = true);
+    setState(() {
+      _isSaving = true;
+      _errorMessage = null;
+    });
+    final result = await widget.onUpdate(
+      _currentPasswordController.text,
+      _newPasswordController.text,
+    );
+    if (!mounted) {
+      return;
+    }
+    setState(() => _isSaving = false);
+
+    if (result.isSuccess) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+    if (result.failure == PharmacyProfileFailure.unauthorized) {
+      await showSessionExpiredDialog(context, onLogin: widget.onSessionExpired);
+      return;
+    }
+
+    setState(() {
+      _errorMessage = _failureMessage(context, result.failure, result.message);
+    });
   }
 
   Widget _passwordField({
@@ -206,12 +291,12 @@ class _PharmacyPasswordUpdateSheetState
                 return null;
               },
             ),
-            if (_showApiNotice) ...[
+            if (_errorMessage != null) ...[
               const SizedBox(height: 12),
-              _ApiNotice(message: context.tr('pharmacySecurityApiPending')),
+              _ErrorMessage(message: _errorMessage!),
             ],
             const SizedBox(height: 20),
-            _SheetActions(onSave: _save),
+            _SheetActions(onSave: _submit, isSaving: _isSaving),
           ],
         ),
       ),
@@ -253,9 +338,10 @@ class _SheetFrame extends StatelessWidget {
 }
 
 class _SheetActions extends StatelessWidget {
-  const _SheetActions({required this.onSave});
+  const _SheetActions({required this.onSave, required this.isSaving});
 
   final VoidCallback onSave;
+  final bool isSaving;
 
   @override
   Widget build(BuildContext context) {
@@ -263,7 +349,7 @@ class _SheetActions extends StatelessWidget {
       children: [
         Expanded(
           child: OutlinedButton(
-            onPressed: () => Navigator.of(context).maybePop(),
+            onPressed: isSaving ? null : () => Navigator.of(context).maybePop(),
             style: OutlinedButton.styleFrom(
               foregroundColor: AppColors.primary,
               side: BorderSide(color: AppColors.stroke),
@@ -275,13 +361,19 @@ class _SheetActions extends StatelessWidget {
         const SizedBox(width: 12),
         Expanded(
           child: ElevatedButton(
-            onPressed: onSave,
+            onPressed: isSaving ? null : onSave,
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.primary,
               foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(vertical: 13),
             ),
-            child: Text(context.tr('save')),
+            child: isSaving
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Text(context.tr('save')),
           ),
         ),
       ],
@@ -289,8 +381,8 @@ class _SheetActions extends StatelessWidget {
   }
 }
 
-class _ApiNotice extends StatelessWidget {
-  const _ApiNotice({required this.message});
+class _ErrorMessage extends StatelessWidget {
+  const _ErrorMessage({required this.message});
 
   final String message;
 
@@ -299,25 +391,45 @@ class _ApiNotice extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppColors.primary.withValues(alpha: 0.07),
+        color: Colors.red.shade50,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
         children: [
-          Icon(Icons.info_outline, color: AppColors.primary, size: 19),
+          Icon(Icons.error_outline, color: Colors.red.shade700, size: 19),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               message,
               style: AppTextConstants.bodyStyle(
                 context,
-              ).copyWith(color: AppColors.primary, fontSize: 13),
+              ).copyWith(color: Colors.red.shade700, fontSize: 13),
             ),
           ),
         ],
       ),
     );
   }
+}
+
+String _failureMessage(
+  BuildContext context,
+  PharmacyProfileFailure? failure,
+  String? message,
+) {
+  if (message?.trim().isNotEmpty == true) {
+    return message!.trim();
+  }
+  return switch (failure) {
+    PharmacyProfileFailure.connection => context.tr('profileConnectionError'),
+    PharmacyProfileFailure.unauthorized => context.tr(
+      'profileUnauthorizedError',
+    ),
+    PharmacyProfileFailure.forbidden => context.tr('profileForbiddenError'),
+    PharmacyProfileFailure.missingSession ||
+    PharmacyProfileFailure.storage => context.tr('profileSessionError'),
+    _ => context.tr('profileSaveFailed'),
+  };
 }
 
 InputDecoration _inputDecoration({

@@ -58,6 +58,7 @@ class PharmacyProfile {
 
   PharmacyProfile copyWith({
     String? name,
+    String? email,
     String? phone,
     String? address,
     String? description,
@@ -71,7 +72,7 @@ class PharmacyProfile {
     return PharmacyProfile(
       id: id,
       name: name ?? this.name,
-      email: email,
+      email: email ?? this.email,
       phone: phone ?? this.phone,
       address: address ?? this.address,
       status: status ?? this.status,

@@ -11,6 +11,75 @@ import 'package:http/testing.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 void main() {
+  test('patches the pharmacy email with the authenticated request', () async {
+    const accessToken = 'pharmacy-access-token';
+    final viewModel = PharmacyViewModel(
+      api: BaseApi(
+        client: MockClient((request) async {
+          expect(request.method, 'PATCH');
+          expect(request.url.path, '/pharmacy/profile/email');
+          expect(request.headers['Authorization'], 'Bearer $accessToken');
+          expect(jsonDecode(request.body), {'email': 'newemail@example.com'});
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'message': 'Email updated successfully.',
+            }),
+            200,
+          );
+        }),
+      ),
+      sessionStorage: _MemoryAuthSessionStorage('pharmacy-id', accessToken),
+    );
+    addTearDown(viewModel.dispose);
+
+    final result = await viewModel.updateEmail(
+      currentProfile: _profile(),
+      email: ' newemail@example.com ',
+    );
+
+    expect(result.isSuccess, isTrue);
+    expect(result.profile?.email, 'newemail@example.com');
+    expect(result.profile?.name, 'Old name');
+  });
+
+  test(
+    'patches the pharmacy password with the authenticated request',
+    () async {
+      const accessToken = 'pharmacy-access-token';
+      final viewModel = PharmacyViewModel(
+        api: BaseApi(
+          client: MockClient((request) async {
+            expect(request.method, 'PATCH');
+            expect(request.url.path, '/pharmacy/profile/password');
+            expect(request.headers['Authorization'], 'Bearer $accessToken');
+            expect(jsonDecode(request.body), {
+              'currentPassword': 'OldPassword123',
+              'newPassword': 'NewPassword123',
+            });
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'message': 'Password updated successfully.',
+              }),
+              200,
+            );
+          }),
+        ),
+        sessionStorage: _MemoryAuthSessionStorage('pharmacy-id', accessToken),
+      );
+      addTearDown(viewModel.dispose);
+
+      final result = await viewModel.updatePassword(
+        currentPassword: 'OldPassword123',
+        newPassword: 'NewPassword123',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.message, 'Password updated successfully.');
+    },
+  );
+
   test('uploads the image before PATCHing pharmacy profile data', () async {
     const userId = 'pharmacy-id';
     const accessToken = 'pharmacy-access-token';
@@ -116,7 +185,14 @@ void main() {
       api: BaseApi(
         client: MockClient((request) async {
           expect(request.method, 'PATCH');
-          expect(jsonDecode(request.body)['image'], imageUrl);
+          expect(jsonDecode(request.body), {
+            'name': 'Dawak Pharmacy',
+            'description': '',
+            'phone': '+201012345678',
+            'address': 'Assiut, Egypt',
+            'image': imageUrl,
+            'links': {'instagram': 'https://instagram.com/pharmacy'},
+          });
           return http.Response(
             jsonEncode({
               'success': true,
@@ -146,7 +222,18 @@ void main() {
     addTearDown(viewModel.dispose);
 
     final result = await viewModel.updateProfile(
-      currentProfile: _profile().copyWith(image: imageUrl),
+      currentProfile: const PharmacyProfile(
+        id: 'pharmacy-id',
+        name: 'Old name',
+        email: 'test_ph@gmail.com',
+        phone: '+201000000000',
+        address: 'Old address',
+        status: 'active',
+        links: {
+          'facebook': null,
+          'instagram': 'https://instagram.com/pharmacy',
+        },
+      ).copyWith(image: imageUrl),
       name: 'Dawak Pharmacy',
       description: '',
       phone: '+201012345678',

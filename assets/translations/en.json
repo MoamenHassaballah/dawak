@@ -177,7 +177,6 @@
     "profileImagePickFailed": "Could not load the selected image. Please try again.",
     "personalInformation": "Personal Information",
     "securityAndPrivacy": "Security and Privacy",
-    "pharmacySecurityApiPending": "Email and password changes will be available when the pharmacy account APIs are connected. No changes were saved.",
     "togglePasswordVisibility": "Toggle password visibility",
     "changeEmail": "Change email",
     "emailUpdateSuccess": "Email updated successfully.",

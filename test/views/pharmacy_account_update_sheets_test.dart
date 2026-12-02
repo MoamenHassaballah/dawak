@@ -1,4 +1,6 @@
+import 'package:dawak/models/pharmacy_profile.dart';
 import 'package:dawak/views/pharmacy/pharmacy_account_update_sheets.dart';
+import 'package:dawak/viewmodels/pharmacy_viewmodel.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,9 +13,7 @@ void main() {
     await EasyLocalization.ensureInitialized();
   });
 
-  testWidgets('email and password forms validate and show pending API notice', (
-    tester,
-  ) async {
+  testWidgets('email and password forms validate and submit', (tester) async {
     await tester.pumpWidget(_securitySheetApp());
     await tester.pumpAndSettle();
     await tester.tap(find.text('Open email sheet'));
@@ -27,15 +27,8 @@ void main() {
     await tester.enterText(find.byType(TextFormField), 'new@example.com');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(
-      find.text(
-        'Email and password changes will be available when the pharmacy account APIs are connected. No changes were saved.',
-      ),
-      findsOneWidget,
-    );
+    expect(find.byType(TextFormField), findsNothing);
 
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Open password sheet'));
     await tester.pumpAndSettle();
 
@@ -49,12 +42,7 @@ void main() {
     await tester.enterText(fields.at(1), 'newPassword123');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(
-      find.text(
-        'Email and password changes will be available when the pharmacy account APIs are connected. No changes were saved.',
-      ),
-      findsOneWidget,
-    );
+    expect(find.byType(TextFormField), findsNothing);
   });
 }
 
@@ -79,11 +67,20 @@ Widget _securitySheetApp() {
                     onPressed: () => showPharmacyEmailUpdateSheet(
                       context,
                       initialEmail: 'current@example.com',
+                      onUpdate: (email) async => PharmacyProfileResult.success(
+                        _testProfile.copyWith(email: email),
+                      ),
+                      onSessionExpired: () async {},
                     ),
                     child: const Text('Open email sheet'),
                   ),
                   ElevatedButton(
-                    onPressed: () => showPharmacyPasswordUpdateSheet(context),
+                    onPressed: () => showPharmacyPasswordUpdateSheet(
+                      context,
+                      onUpdate: (_, _) async =>
+                          const PharmacyPasswordResult.success(),
+                      onSessionExpired: () async {},
+                    ),
                     child: const Text('Open password sheet'),
                   ),
                 ],
@@ -95,3 +92,12 @@ Widget _securitySheetApp() {
     ),
   );
 }
+
+const _testProfile = PharmacyProfile(
+  id: 'pharmacy-id',
+  name: 'Test pharmacy',
+  email: 'current@example.com',
+  phone: '0123456789',
+  address: 'Assiut, Egypt',
+  status: 'active',
+);

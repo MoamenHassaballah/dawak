@@ -34,6 +34,19 @@ class PharmacyProfileResult {
   final String? message;
 }
 
+class PharmacyPasswordResult {
+  const PharmacyPasswordResult.success({this.message})
+    : isSuccess = true,
+      failure = null;
+
+  const PharmacyPasswordResult.failure(this.failure, {this.message})
+    : isSuccess = false;
+
+  final bool isSuccess;
+  final PharmacyProfileFailure? failure;
+  final String? message;
+}
+
 class PharmacyViewModel extends ChangeNotifier {
   PharmacyViewModel({
     BaseApi? api,
@@ -134,19 +147,27 @@ class PharmacyViewModel extends ChangeNotifier {
         address: address.trim(),
         image: imageUrl,
       );
+      final links = updatedProfile.links == null
+          ? null
+          : Map<String, dynamic>.fromEntries(
+              updatedProfile.links!.entries.where(
+                (entry) => entry.value != null,
+              ),
+            );
+      final updateBody = <String, dynamic>{
+        'name': updatedProfile.name,
+        'description': updatedProfile.description,
+        'phone': updatedProfile.phone,
+        'address': updatedProfile.address,
+        'latitude': updatedProfile.latitude,
+        'longitude': updatedProfile.longitude,
+        'image': updatedProfile.image,
+        'links': links,
+      }..removeWhere((_, value) => value == null);
       final response = await _api.patch(
         ApiEndpoints.pharmacyProfile,
         headers: {'Authorization': 'Bearer ${credentials.accessToken}'},
-        body: {
-          'name': updatedProfile.name,
-          'description': updatedProfile.description,
-          'phone': updatedProfile.phone,
-          'address': updatedProfile.address,
-          'latitude': updatedProfile.latitude,
-          'longitude': updatedProfile.longitude,
-          'image': updatedProfile.image,
-          'links': updatedProfile.links,
-        },
+        body: updateBody,
       );
       if (!_isSuccessfulStatus(response.statusCode)) {
         return _failureForResponse(response);
@@ -207,6 +228,142 @@ class PharmacyViewModel extends ChangeNotifier {
     }
   }
 
+  Future<PharmacyProfileResult> updateEmail({
+    required PharmacyProfile currentProfile,
+    required String email,
+  }) async {
+    if (_isLoading) {
+      return const PharmacyProfileResult.failure(PharmacyProfileFailure.server);
+    }
+
+    _setLoading(true);
+    try {
+      final credentials = await _readCredentials();
+      if (credentials == null) {
+        return const PharmacyProfileResult.failure(
+          PharmacyProfileFailure.missingSession,
+        );
+      }
+
+      final updatedEmail = email.trim();
+      final response = await _api.patch(
+        ApiEndpoints.pharmacyProfileEmail,
+        headers: {'Authorization': 'Bearer ${credentials.accessToken}'},
+        body: {'email': updatedEmail},
+      );
+      if (!_isSuccessfulStatus(response.statusCode)) {
+        return _failureForResponse(response);
+      }
+
+      final responseMessage = _messageFromBody(response.body);
+      if (response.body.trim().isNotEmpty) {
+        final body = jsonDecode(response.body);
+        if (body is! Map<String, dynamic>) {
+          return const PharmacyProfileResult.failure(
+            PharmacyProfileFailure.invalidResponse,
+          );
+        }
+        if (body['success'] != true) {
+          return PharmacyProfileResult.failure(
+            PharmacyProfileFailure.server,
+            message: responseMessage,
+          );
+        }
+      }
+
+      return PharmacyProfileResult.success(
+        currentProfile.copyWith(email: updatedEmail),
+        message: responseMessage,
+      );
+    } on PlatformException catch (error) {
+      debugPrint('Could not read pharmacy session: $error');
+      return const PharmacyProfileResult.failure(
+        PharmacyProfileFailure.storage,
+      );
+    } on http.ClientException catch (error) {
+      debugPrint('Pharmacy email update request failed: $error');
+      return const PharmacyProfileResult.failure(
+        PharmacyProfileFailure.connection,
+      );
+    } on FormatException catch (error) {
+      debugPrint('Pharmacy email update returned invalid data: $error');
+      return const PharmacyProfileResult.failure(
+        PharmacyProfileFailure.invalidResponse,
+      );
+    } finally {
+      _setLoading(false);
+    }
+  }
+
+  Future<PharmacyPasswordResult> updatePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    if (_isLoading) {
+      return const PharmacyPasswordResult.failure(
+        PharmacyProfileFailure.server,
+      );
+    }
+
+    _setLoading(true);
+    try {
+      final credentials = await _readCredentials();
+      if (credentials == null) {
+        return const PharmacyPasswordResult.failure(
+          PharmacyProfileFailure.missingSession,
+        );
+      }
+
+      final response = await _api.patch(
+        ApiEndpoints.pharmacyProfilePassword,
+        headers: {'Authorization': 'Bearer ${credentials.accessToken}'},
+        body: {'currentPassword': currentPassword, 'newPassword': newPassword},
+      );
+      final responseMessage = _messageFromBody(response.body);
+      if (!_isSuccessfulStatus(response.statusCode)) {
+        return PharmacyPasswordResult.failure(
+          _failureTypeForStatus(response.statusCode),
+          message: responseMessage,
+        );
+      }
+
+      if (response.body.trim().isEmpty) {
+        return PharmacyPasswordResult.success(message: responseMessage);
+      }
+
+      final body = jsonDecode(response.body);
+      if (body is! Map<String, dynamic>) {
+        return const PharmacyPasswordResult.failure(
+          PharmacyProfileFailure.invalidResponse,
+        );
+      }
+      if (body['success'] != true) {
+        return PharmacyPasswordResult.failure(
+          PharmacyProfileFailure.server,
+          message: responseMessage,
+        );
+      }
+      return PharmacyPasswordResult.success(message: responseMessage);
+    } on PlatformException catch (error) {
+      debugPrint('Could not read pharmacy session: $error');
+      return const PharmacyPasswordResult.failure(
+        PharmacyProfileFailure.storage,
+      );
+    } on http.ClientException catch (error) {
+      debugPrint('Pharmacy password update request failed: $error');
+      return const PharmacyPasswordResult.failure(
+        PharmacyProfileFailure.connection,
+      );
+    } on FormatException catch (error) {
+      debugPrint('Pharmacy password update returned invalid data: $error');
+      return const PharmacyPasswordResult.failure(
+        PharmacyProfileFailure.invalidResponse,
+      );
+    } finally {
+      _setLoading(false);
+    }
+  }
+
   Future<String> _uploadProfileImage({
     required String userId,
     required String accessToken,
@@ -240,15 +397,18 @@ class PharmacyViewModel extends ChangeNotifier {
   }
 
   PharmacyProfileResult _failureForResponse(http.Response response) {
-    final failure = switch (response.statusCode) {
+    return PharmacyProfileResult.failure(
+      _failureTypeForStatus(response.statusCode),
+      message: _messageFromBody(response.body),
+    );
+  }
+
+  PharmacyProfileFailure _failureTypeForStatus(int statusCode) {
+    return switch (statusCode) {
       401 => PharmacyProfileFailure.unauthorized,
       403 => PharmacyProfileFailure.forbidden,
       _ => PharmacyProfileFailure.server,
     };
-    return PharmacyProfileResult.failure(
-      failure,
-      message: _messageFromBody(response.body),
-    );
   }
 
   String? _messageFromBody(String body) {

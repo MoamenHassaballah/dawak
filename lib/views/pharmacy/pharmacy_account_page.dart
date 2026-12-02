@@ -123,12 +123,61 @@ class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
     ).showSnackBar(SnackBar(content: Text(context.tr('profileUpdateSuccess'))));
   }
 
-  Future<void> _openEmailUpdate(String email) async {
-    await showPharmacyEmailUpdateSheet(context, initialEmail: email);
+  Future<void> _openEmailUpdate(PharmacyProfile profile) async {
+    final updatedProfile = await showPharmacyEmailUpdateSheet(
+      context,
+      initialEmail: profile.email,
+      onUpdate: (email) =>
+          _viewModel.updateEmail(currentProfile: profile, email: email),
+      onSessionExpired: _handleExpiredSession,
+    );
+    if (!mounted || updatedProfile == null) {
+      return;
+    }
+
+    setState(() {
+      _profileFuture = Future.value(
+        PharmacyProfileResult.success(updatedProfile),
+      );
+    });
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(context.tr('emailUpdateSuccess'))));
   }
 
   Future<void> _openPasswordUpdate() async {
-    await showPharmacyPasswordUpdateSheet(context);
+    final didUpdate = await showPharmacyPasswordUpdateSheet(
+      context,
+      onUpdate: (currentPassword, newPassword) => _viewModel.updatePassword(
+        currentPassword: currentPassword,
+        newPassword: newPassword,
+      ),
+      onSessionExpired: _handleExpiredSession,
+    );
+    if (!mounted || didUpdate != true) {
+      return;
+    }
+    await _showPasswordUpdatedDialog();
+  }
+
+  Future<void> _showPasswordUpdatedDialog() async {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(context.tr('passwordUpdatedTitle')),
+        content: Text(context.tr('passwordUpdatedRelogin')),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              Navigator.of(dialogContext).pop();
+              await _signOut();
+            },
+            child: Text(context.tr('ok')),
+          ),
+        ],
+      ),
+    );
   }
 
   String _statusLabel(String? status) {
@@ -387,7 +436,7 @@ class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
                 _accountAction(
                   icon: Icons.email_outlined,
                   title: context.tr('changeEmail'),
-                  onTap: () => _openEmailUpdate(profile.email),
+                  onTap: () => _openEmailUpdate(profile),
                 ),
                 Divider(color: AppColors.stroke),
                 _accountAction(
