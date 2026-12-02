@@ -31,6 +31,8 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
       responseMinutesRemaining: 7,
       availablePharmacies: 2,
       isNew: true,
+      isAvailable: false,
+      isResponding: true,
     ),
     PharmacyRequest(
       id: 'request-2',
@@ -39,37 +41,54 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
       receivedMinutesAgo: 6,
       responseMinutesRemaining: 4,
       availablePharmacies: 4,
+      isAvailable: false,
+    ),
+    PharmacyRequest(
+      id: 'request-3',
+      medicineNameKey: 'augmentinName',
+      detailsKey: 'syrupBottle',
+      receivedMinutesAgo: 10,
+      responseMinutesRemaining: 0,
+      availablePharmacies: 4,
+      isCompleted: true,
+      isAvailable: true,
     ),
   ];
 
   Widget _topBar() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 8, 18, 14),
+    return Container(
+      height: 72,
+      margin: const EdgeInsets.only(bottom: 28),
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border(bottom: BorderSide(color: AppColors.stroke)),
+      ),
       child: Row(
+        textDirection: .ltr,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          IconButton(
-            onPressed: () {},
-            icon: Icon(Icons.notifications_none, color: AppColors.primary),
-          ),
-          const Spacer(),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
+          Stack(
+            clipBehavior: Clip.none,
             children: [
-              Text(
-                context.tr('pharmacyDashboard'),
-                style: AppTextConstants.subheadingStyle(
-                  context,
-                ).copyWith(color: AppColors.primary, fontSize: 21),
+              IconButton(
+                onPressed: () {},
+                icon: Icon(Icons.notifications_none, color: AppColors.primary),
               ),
-              Text(
-                context.tr('pharmacyName'),
-                style: AppTextConstants.bodyStyle(
-                  context,
-                ).copyWith(color: AppColors.accent2, fontSize: 13),
+              Positioned(
+                top: 11,
+                right: 12,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: AppColors.accent,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 1.5),
+                  ),
+                  child: const SizedBox(width: 9, height: 9),
+                ),
               ),
             ],
           ),
-          const SizedBox(width: 10),
           CircleAvatar(
             backgroundColor: AppColors.primary,
             child: const Icon(Icons.person_outline, color: Colors.white),
@@ -82,7 +101,7 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
   Widget _welcomeCard() {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 18),
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.symmetric(horizontal: 19, vertical: 18),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           colors: [AppColors.primary, const Color(0xFF006273)],
@@ -102,82 +121,81 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
         children: [
           Expanded(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF00765F),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 6,
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF289C7F),
+                      borderRadius: BorderRadius.circular(20),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          context.tr('receivingRequests'),
-                          style: AppTextConstants.bodyStyle(
-                            context,
-                          ).copyWith(color: Colors.white, fontSize: 12),
-                        ),
-                        const SizedBox(width: 6),
-                        const Icon(Icons.circle, size: 8, color: Colors.white),
-                      ],
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            context.tr('receivingRequests'),
+                            style: AppTextConstants.bodyStyle(
+                              context,
+                            ).copyWith(color: Colors.white, fontSize: 12),
+                          ),
+                          const SizedBox(width: 6),
+                          const Icon(
+                            Icons.circle,
+                            size: 8,
+                            color: Color(0xFF83E4C6),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-                const SizedBox(height: 22),
+                const SizedBox(height: 12),
                 Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     const Icon(Icons.waving_hand, color: Color(0xFFFFC44D)),
                     const SizedBox(width: 7),
-                    Flexible(
-                      child: Text(
-                        context.tr('pharmacyGreeting'),
-                        style: AppTextConstants.subheadingStyle(
-                          context,
-                        ).copyWith(color: Colors.white, fontSize: 18),
-                      ),
+                    Text(
+                      context.tr('pharmacyGreeting'),
+                      style: AppTextConstants.subheadingStyle(
+                        context,
+                      ).copyWith(color: Colors.white, fontSize: 20),
                     ),
                   ],
                 ),
                 const SizedBox(height: 6),
+                Text(
+                  context.tr('pharmacyName'),
+                  textAlign: TextAlign.end,
+                  style: AppTextConstants.subheadingStyle(
+                    context,
+                  ).copyWith(color: Colors.white, fontSize: 17),
+                ),
+                const SizedBox(height: 8),
                 Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     Icon(
                       Icons.location_on_outlined,
-                      color: Colors.teal.shade100,
+                      color: AppColors.accent,
                       size: 19,
                     ),
                     const SizedBox(width: 5),
-                    Expanded(
-                      child: Text(
-                        context.tr('notProvided'),
-                        style: AppTextConstants.bodyStyle(
-                          context,
-                        ).copyWith(color: Colors.white70, fontSize: 13),
-                      ),
+                    Text(
+                      context.tr('notProvided'),
+                      style: AppTextConstants.bodyStyle(
+                        context,
+                      ).copyWith(color: AppColors.accent, fontSize: 13),
                     ),
                   ],
                 ),
               ],
-            ),
-          ),
-          const SizedBox(width: 10),
-          Container(
-            width: 62,
-            height: 62,
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: const Icon(
-              Icons.local_pharmacy_outlined,
-              color: Colors.white,
-              size: 34,
             ),
           ),
         ],
@@ -187,12 +205,13 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
 
   Widget _sectionTitle(String title, {Widget? trailing}) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 22, 18, 12),
+      padding: const EdgeInsets.fromLTRB(28, 22, 28, 12),
       child: Row(
         children: [
           Expanded(
             child: Text(
               title,
+              textAlign: TextAlign.end,
               style: AppTextConstants.subheadingStyle(
                 context,
               ).copyWith(color: AppColors.primary, fontSize: 19),
@@ -209,15 +228,16 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
     required String value,
     required Color color,
     String? footnote,
+    Color backgroundColor = Colors.white,
   }) {
     return Expanded(
       child: Container(
-        constraints: const BoxConstraints(minHeight: 103),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 13),
+        constraints: const BoxConstraints(minHeight: 80),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: backgroundColor,
           borderRadius: BorderRadius.circular(15),
-          border: Border.all(color: AppColors.stroke.withValues(alpha: 0.5)),
+          border: Border.all(color: AppColors.stroke.withValues(alpha: 0.22)),
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -268,73 +288,15 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
             label: context.tr('responsesSent'),
             value: '22',
             color: AppColors.accent2,
-            footnote: context.tr('requestStatusResponding'),
+            footnote: context.tr('repliesCompletedToday'),
           ),
           const SizedBox(width: 9),
           _statCard(
             label: context.tr('awaitingResponse'),
             value: '6',
             color: Colors.red.shade700,
-            footnote: context.tr('requestStatusNew'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _performanceCard() {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(18, 18, 18, 20),
-      padding: const EdgeInsets.all(15),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF0F2FF),
-        border: Border.all(color: AppColors.stroke),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              color: const Color(0xFF8BEBD0),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(Icons.task_alt, color: AppColors.accent2, size: 28),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${context.tr('responseRate')}: 96%',
-                  style: AppTextConstants.subheadingStyle(
-                    context,
-                  ).copyWith(color: AppColors.primary, fontSize: 14),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  context.tr('completedToday', namedArgs: {'minutes': '3'}),
-                  style: AppTextConstants.bodyStyle(
-                    context,
-                  ).copyWith(color: AppColors.grey, fontSize: 12),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          OutlinedButton(
-            onPressed: () {},
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.primary,
-              backgroundColor: Colors.white,
-              side: BorderSide(color: AppColors.stroke),
-            ),
-            child: Text(
-              context.tr('viewPerformance'),
-              style: AppTextConstants.bodyStyle(context).copyWith(fontSize: 11),
-            ),
+            footnote: context.tr('requiresResponse'),
+            backgroundColor: const Color(0xFFF9EDED),
           ),
         ],
       ),
@@ -380,7 +342,6 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
             onMarkUnavailable:
                 widget.onMarkUnavailable ?? (_) => _showIntegrationPending(),
           ),
-          _performanceCard(),
         ],
       ),
     );

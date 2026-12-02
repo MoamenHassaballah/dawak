@@ -60,5 +60,6 @@ void main() {
     expect(response?.request.id, 'request-1');
     expect(response?.quantity, 1);
     expect(response?.price, '48.50');
+    expect(response?.fullPack, isTrue);
   });
 }

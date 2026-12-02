@@ -3,12 +3,15 @@ import 'package:dawak/views/views_constants/app_text_constants.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 
-Future<void> showPharmacyEmailUpdateSheet(BuildContext context) {
+Future<void> showPharmacyEmailUpdateSheet(
+  BuildContext context, {
+  required String initialEmail,
+}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (_) => const _PharmacyEmailUpdateSheet(),
+    builder: (_) => _PharmacyEmailUpdateSheet(initialEmail: initialEmail),
   );
 }
 
@@ -22,7 +25,9 @@ Future<void> showPharmacyPasswordUpdateSheet(BuildContext context) {
 }
 
 class _PharmacyEmailUpdateSheet extends StatefulWidget {
-  const _PharmacyEmailUpdateSheet();
+  const _PharmacyEmailUpdateSheet({required this.initialEmail});
+
+  final String initialEmail;
 
   @override
   State<_PharmacyEmailUpdateSheet> createState() =>
@@ -31,8 +36,14 @@ class _PharmacyEmailUpdateSheet extends StatefulWidget {
 
 class _PharmacyEmailUpdateSheetState extends State<_PharmacyEmailUpdateSheet> {
   final _formKey = GlobalKey<FormState>();
-  final _emailController = TextEditingController();
+  late final TextEditingController _emailController;
   bool _showApiNotice = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _emailController = TextEditingController(text: widget.initialEmail);
+  }
 
   @override
   void dispose() {

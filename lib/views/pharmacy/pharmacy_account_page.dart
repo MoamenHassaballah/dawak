@@ -1,18 +1,22 @@
 import 'package:dawak/extensions/context_ext.dart';
+import 'package:dawak/models/pharmacy_profile.dart';
 import 'package:dawak/storage/auth_session_storage.dart';
 import 'package:dawak/views/authentication/login_screen.dart';
 import 'package:dawak/views/pharmacy/pharmacy_edit_account_page.dart';
 import 'package:dawak/views/pharmacy/pharmacy_account_update_sheets.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/views/views_constants/app_text_constants.dart';
+import 'package:dawak/views/widgets/session_expired_dialog.dart';
+import 'package:dawak/viewmodels/pharmacy_viewmodel.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 class PharmacyAccountPage extends StatefulWidget {
-  const PharmacyAccountPage({super.key, this.sessionStorage});
+  const PharmacyAccountPage({super.key, this.sessionStorage, this.viewModel});
 
   final AuthSessionStorage? sessionStorage;
+  final PharmacyViewModel? viewModel;
 
   @override
   State<PharmacyAccountPage> createState() => _PharmacyAccountPageState();
@@ -20,22 +24,28 @@ class PharmacyAccountPage extends StatefulWidget {
 
 class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
   late final AuthSessionStorage _sessionStorage;
-  late Future<_PharmacyAccountInfo> _accountFuture;
+  late final PharmacyViewModel _viewModel;
+  late final bool _ownsViewModel;
+  late Future<PharmacyProfileResult> _profileFuture;
   bool _isSigningOut = false;
+  bool _sessionExpiredDialogScheduled = false;
 
   @override
   void initState() {
     super.initState();
     _sessionStorage = widget.sessionStorage ?? SecureAuthSessionStorage();
-    _accountFuture = _loadAccount();
+    _ownsViewModel = widget.viewModel == null;
+    _viewModel =
+        widget.viewModel ?? PharmacyViewModel(sessionStorage: _sessionStorage);
+    _profileFuture = _viewModel.getProfile();
   }
 
-  Future<_PharmacyAccountInfo> _loadAccount() async {
-    final values = await Future.wait([
-      _sessionStorage.readFirstName(),
-      _sessionStorage.readAccountStatus(),
-    ]);
-    return _PharmacyAccountInfo(name: values[0], status: values[1]);
+  @override
+  void dispose() {
+    if (_ownsViewModel) {
+      _viewModel.dispose();
+    }
+    super.dispose();
   }
 
   Future<void> _signOut() async {
@@ -59,17 +69,62 @@ class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
     context.pushAndRemoveUntil(const LoginScreen(), (route) => false);
   }
 
-  Future<void> _openEditAccount(_PharmacyAccountInfo info) async {
-    await context.push<void>(
-      PharmacyEditAccountPage(
-        initialName: info.name ?? '',
-        initialStatus: info.status,
-      ),
-    );
+  Future<void> _handleExpiredSession() async {
+    var sessionClearFailed = false;
+    try {
+      await _sessionStorage.clearSession();
+    } on PlatformException {
+      sessionClearFailed = true;
+    }
+
+    if (!mounted) {
+      return;
+    }
+    if (sessionClearFailed) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(context.tr('signOutFailed'))));
+    }
+    context.pushAndRemoveUntil(const LoginScreen(), (route) => false);
   }
 
-  Future<void> _openEmailUpdate() async {
-    await showPharmacyEmailUpdateSheet(context);
+  void _scheduleSessionExpiredDialog() {
+    if (_sessionExpiredDialogScheduled || !mounted) {
+      return;
+    }
+    _sessionExpiredDialogScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      showSessionExpiredDialog(context, onLogin: _handleExpiredSession);
+    });
+  }
+
+  Future<void> _openEditAccount(PharmacyProfile profile) async {
+    final updatedProfile = await context.push<PharmacyProfile>(
+      PharmacyEditAccountPage(
+        initialProfile: profile,
+        viewModel: _viewModel,
+        onSessionExpired: _handleExpiredSession,
+      ),
+    );
+    if (!mounted || updatedProfile == null) {
+      return;
+    }
+
+    setState(() {
+      _profileFuture = Future.value(
+        PharmacyProfileResult.success(updatedProfile),
+      );
+    });
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(context.tr('profileUpdateSuccess'))));
+  }
+
+  Future<void> _openEmailUpdate(String email) async {
+    await showPharmacyEmailUpdateSheet(context, initialEmail: email);
   }
 
   Future<void> _openPasswordUpdate() async {
@@ -144,11 +199,54 @@ class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
     );
   }
 
-  Widget _buildAccount(_PharmacyAccountInfo info) {
-    final displayName = info.name?.trim().isNotEmpty == true
-        ? info.name!
+  String _profileFailureMessage(PharmacyProfileResult result) {
+    final message = result.message?.trim();
+    if (message?.isNotEmpty == true) {
+      return message!;
+    }
+    return switch (result.failure) {
+      PharmacyProfileFailure.missingSession => context.tr(
+        'profileSessionError',
+      ),
+      PharmacyProfileFailure.connection => context.tr('profileConnectionError'),
+      PharmacyProfileFailure.unauthorized => context.tr(
+        'profileUnauthorizedError',
+      ),
+      PharmacyProfileFailure.forbidden => context.tr('profileForbiddenError'),
+      PharmacyProfileFailure.invalidResponse => context.tr('profileLoadFailed'),
+      PharmacyProfileFailure.storage => context.tr('profileSessionError'),
+      _ => context.tr('pharmacyAccountLoadFailed'),
+    };
+  }
+
+  Widget _profileImage(String? imageUrl) {
+    final image = imageUrl?.trim();
+    if (image == null || image.isEmpty) {
+      return Icon(
+        Icons.local_pharmacy_outlined,
+        color: AppColors.primary,
+        size: 58,
+      );
+    }
+    final separator = image.contains('?') ? '&' : '?';
+    return ClipOval(
+      child: Image.network(
+        '$image${separator}t=${DateTime.now().millisecondsSinceEpoch}',
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => Icon(
+          Icons.local_pharmacy_outlined,
+          color: AppColors.primary,
+          size: 58,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAccount(PharmacyProfile profile) {
+    final displayName = profile.name.trim().isNotEmpty
+        ? profile.name
         : context.tr('pharmacyAccount');
-    final statusColor = _statusColor(info.status);
+    final statusColor = _statusColor(profile.status);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
@@ -172,11 +270,7 @@ class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
                     color: AppColors.decoration,
                     shape: BoxShape.circle,
                   ),
-                  child: Icon(
-                    Icons.local_pharmacy_outlined,
-                    color: AppColors.primary,
-                    size: 58,
-                  ),
+                  child: _profileImage(profile.image),
                 ),
                 const SizedBox(height: 12),
                 Text(
@@ -203,7 +297,7 @@ class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
                         Icon(Icons.circle, size: 9, color: statusColor),
                         const SizedBox(width: 7),
                         Text(
-                          '${context.tr('accountStatus')}: ${_statusLabel(info.status)}',
+                          '${context.tr('accountStatus')}: ${_statusLabel(profile.status)}',
                           style: AppTextConstants.bodyStyle(
                             context,
                           ).copyWith(color: statusColor, fontSize: 13),
@@ -214,7 +308,7 @@ class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
                 ),
                 const SizedBox(height: 4),
                 TextButton.icon(
-                  onPressed: () => _openEditAccount(info),
+                  onPressed: () => _openEditAccount(profile),
                   icon: Icon(
                     Icons.edit_outlined,
                     size: 17,
@@ -256,19 +350,19 @@ class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
                 _detail(
                   icon: Icons.email_outlined,
                   label: context.tr('email'),
-                  value: context.tr('notProvided'),
+                  value: profile.email,
                 ),
                 Divider(color: AppColors.stroke),
                 _detail(
                   icon: Icons.phone_outlined,
                   label: context.tr('phone'),
-                  value: context.tr('notProvided'),
+                  value: profile.phone,
                 ),
                 Divider(color: AppColors.stroke),
                 _detail(
                   icon: Icons.location_on_outlined,
                   label: context.tr('address'),
-                  value: context.tr('notProvided'),
+                  value: profile.address,
                 ),
               ],
             ),
@@ -293,7 +387,7 @@ class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
                 _accountAction(
                   icon: Icons.email_outlined,
                   title: context.tr('changeEmail'),
-                  onTap: _openEmailUpdate,
+                  onTap: () => _openEmailUpdate(profile.email),
                 ),
                 Divider(color: AppColors.stroke),
                 _accountAction(
@@ -363,21 +457,30 @@ class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<_PharmacyAccountInfo>(
-      future: _accountFuture,
+    return FutureBuilder<PharmacyProfileResult>(
+      future: _profileFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
           return const Center(child: CircularProgressIndicator());
         }
-        if (snapshot.hasError || snapshot.data == null) {
+        final result = snapshot.data;
+        if (result?.failure == PharmacyProfileFailure.unauthorized) {
+          _scheduleSessionExpiredDialog();
+        }
+        if (snapshot.hasError || result == null || !result.isSuccess) {
           return Center(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(context.tr('pharmacyAccountLoadFailed')),
+                Text(
+                  result == null
+                      ? context.tr('pharmacyAccountLoadFailed')
+                      : _profileFailureMessage(result),
+                  textAlign: TextAlign.center,
+                ),
                 TextButton(
                   onPressed: () => setState(() {
-                    _accountFuture = _loadAccount();
+                    _profileFuture = _viewModel.getProfile();
                   }),
                   child: Text(context.tr('retry')),
                 ),
@@ -385,15 +488,8 @@ class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
             ),
           );
         }
-        return _buildAccount(snapshot.data!);
+        return _buildAccount(result.profile!);
       },
     );
   }
-}
-
-class _PharmacyAccountInfo {
-  const _PharmacyAccountInfo({required this.name, required this.status});
-
-  final String? name;
-  final String? status;
 }

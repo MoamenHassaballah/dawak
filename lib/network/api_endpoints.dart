@@ -7,4 +7,5 @@ class ApiEndpoints {
   static final patientProfile = "/patient/profile";
   static final patientProfileEmail = "/patient/profile/email";
   static final patientProfilePassword = "/patient/profile/password";
+  static final pharmacyProfile = "/pharmacy/profile";
 }

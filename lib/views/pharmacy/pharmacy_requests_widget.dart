@@ -12,6 +12,9 @@ class PharmacyRequest {
     required this.responseMinutesRemaining,
     required this.availablePharmacies,
     this.isNew = false,
+    this.isCompleted = false,
+    this.isAvailable = false,
+    this.isResponding = false,
   });
 
   final String id;
@@ -21,6 +24,9 @@ class PharmacyRequest {
   final int responseMinutesRemaining;
   final int availablePharmacies;
   final bool isNew;
+  final bool isCompleted;
+  final bool isAvailable;
+  final bool isResponding;
 }
 
 class PharmacyRequestResponse {
@@ -30,6 +36,7 @@ class PharmacyRequestResponse {
     required this.price,
     required this.alternativeMedicine,
     required this.patientNote,
+    required this.fullPack,
   });
 
   final PharmacyRequest request;
@@ -37,6 +44,7 @@ class PharmacyRequestResponse {
   final String price;
   final String? alternativeMedicine;
   final String? patientNote;
+  final bool fullPack;
 }
 
 class PharmacyRequestsWidget extends StatefulWidget {
@@ -72,23 +80,29 @@ class _PharmacyRequestsWidgetState extends State<PharmacyRequestsWidget> {
         }
 
         final requests = snapshot.data ?? widget.initialRequests;
+        final newCount = requests
+            .where((request) => !request.isCompleted)
+            .length;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(18, 22, 18, 12),
+              padding: const EdgeInsets.fromLTRB(28, 22, 28, 12),
               child: Row(
                 children: [
                   Expanded(
                     child: Text(
-                      '${context.tr('recentRequests')} (${context.tr('newRequestsCount', namedArgs: {'count': '${requests.length}'})})',
+                      '${context.tr('recentRequests')} (${context.tr('newRequestsCount', namedArgs: {'count': '$newCount'})})',
+                      textAlign: TextAlign.end,
                       style: AppTextConstants.subheadingStyle(
                         context,
                       ).copyWith(color: AppColors.primary, fontSize: 19),
                     ),
                   ),
-                  if (requests.any((request) => request.isNew))
+                  if (newCount > 0) ...[
+                    const SizedBox(width: 8),
                     Icon(Icons.circle, color: Colors.red.shade700, size: 12),
+                  ],
                 ],
               ),
             ),
@@ -114,6 +128,128 @@ class _PharmacyRequestsWidgetState extends State<PharmacyRequestsWidget> {
   }
 }
 
+class _RequestStatusRow extends StatelessWidget {
+  const _RequestStatusRow({required this.request});
+
+  final PharmacyRequest request;
+
+  @override
+  Widget build(BuildContext context) {
+    final statusColor = request.isCompleted
+        ? Colors.red.shade700
+        : AppColors.accent2;
+    return Row(
+      textDirection: .ltr,
+      children: [
+        _StatusBadge(
+          label: context.tr(
+            request.isCompleted
+                ? 'requestStatusExpired'
+                : request.isResponding
+                ? 'requestStatusInProgress'
+                : 'requestStatusActive',
+          ),
+          color: statusColor,
+          icon: request.isCompleted
+              ? Icons.warning_amber_rounded
+              : Icons.circle,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            context.tr(
+              request.isAvailable
+                  ? 'requestAvailable'
+                  : 'requestNotAvailableYet',
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.end,
+            style: AppTextConstants.bodyStyle(context).copyWith(
+              color: request.isAvailable
+                  ? AppColors.accent2
+                  : Colors.red.shade700,
+              fontSize: 12,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _StatusBadge extends StatelessWidget {
+  const _StatusBadge({
+    required this.label,
+    required this.color,
+    required this.icon,
+  });
+
+  final String label;
+  final Color color;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: AppTextConstants.bodyStyle(
+              context,
+            ).copyWith(color: color, fontSize: 11),
+          ),
+          const SizedBox(width: 5),
+          Icon(icon, size: 13, color: color),
+        ],
+      ),
+    );
+  }
+}
+
+class _RequestTitle extends StatelessWidget {
+  const _RequestTitle({required this.request});
+
+  final PharmacyRequest request;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          context.tr(request.medicineNameKey),
+          textAlign: TextAlign.end,
+          style: AppTextConstants.subheadingStyle(
+            context,
+          ).copyWith(color: AppColors.primary, fontSize: 17),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            Text(
+              context.tr('requestTimeToday'),
+              style: AppTextConstants.bodyStyle(
+                context,
+              ).copyWith(color: AppColors.grey, fontSize: 12),
+            ),
+            const SizedBox(width: 6),
+            Icon(Icons.access_time, size: 16, color: AppColors.grey),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
 class _DetailedRequestCard extends StatefulWidget {
   const _DetailedRequestCard({
     required this.request,
@@ -134,7 +270,18 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
   final _alternativeController = TextEditingController(text: 'Bystol 5mg');
   final _noteController = TextEditingController();
   int _quantity = 1;
-  bool _offerAlternative = false;
+  bool _offerAlternative = true;
+  bool _fullPack = true;
+  bool _hasInitializedNote = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_hasInitializedNote) {
+      _noteController.text = context.tr('samplePatientNote');
+      _hasInitializedNote = true;
+    }
+  }
 
   @override
   void dispose() {
@@ -144,75 +291,36 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
     super.dispose();
   }
 
-  Widget _badge({
-    required String text,
-    required Color color,
-    required IconData icon,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 14, color: color),
-          const SizedBox(width: 4),
-          Text(
-            text,
-            style: AppTextConstants.bodyStyle(
-              context,
-            ).copyWith(color: color, fontSize: 11),
-          ),
-        ],
+  Widget _stepButton({required IconData icon, VoidCallback? onPressed}) {
+    return IconButton(
+      visualDensity: VisualDensity.compact,
+      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+      onPressed: onPressed,
+      icon: Icon(icon, size: 17),
+      style: IconButton.styleFrom(
+        backgroundColor: const Color(0xFFE9EDFF),
+        foregroundColor: AppColors.primary,
       ),
     );
   }
 
-  Widget _stepper() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: AppColors.stroke),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-            onPressed: _quantity > 1 ? () => setState(() => _quantity--) : null,
-            icon: const Icon(Icons.remove, size: 18),
-            style: IconButton.styleFrom(
-              backgroundColor: const Color(0xFFE9EDFF),
-              foregroundColor: AppColors.primary,
-            ),
+  Widget _packOption({required String label, required bool selected}) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => setState(() => _fullPack = selected),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+        decoration: BoxDecoration(
+          color: _fullPack == selected ? AppColors.primary : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          label,
+          style: AppTextConstants.bodyStyle(context).copyWith(
+            color: _fullPack == selected ? Colors.white : AppColors.grey,
+            fontSize: 12,
           ),
-          SizedBox(
-            width: 34,
-            child: Text(
-              '$_quantity',
-              textAlign: TextAlign.center,
-              style: AppTextConstants.bodyStyle(
-                context,
-              ).copyWith(color: AppColors.primary, fontSize: 14),
-            ),
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-            onPressed: () => setState(() => _quantity++),
-            icon: const Icon(Icons.add, size: 18),
-            style: IconButton.styleFrom(
-              backgroundColor: const Color(0xFFE9EDFF),
-              foregroundColor: AppColors.primary,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -222,42 +330,47 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
     required TextEditingController controller,
     TextInputType? keyboardType,
   }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: AppTextConstants.bodyStyle(
-            context,
-          ).copyWith(color: AppColors.primary, fontSize: 12),
-        ),
-        const SizedBox(height: 7),
-        TextField(
-          controller: controller,
-          keyboardType: keyboardType,
-          textAlign: TextAlign.start,
-          style: AppTextConstants.bodyStyle(
-            context,
-          ).copyWith(color: AppColors.primary, fontSize: 13),
-          decoration: InputDecoration(
-            isDense: true,
-            filled: true,
-            fillColor: Colors.white,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 10,
-              vertical: 12,
-            ),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: BorderSide(color: AppColors.stroke),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: BorderSide(color: AppColors.stroke),
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.end,
+            style: AppTextConstants.bodyStyle(
+              context,
+            ).copyWith(color: AppColors.primary, fontSize: 11),
+          ),
+          const SizedBox(height: 6),
+          TextField(
+            controller: controller,
+            keyboardType: keyboardType,
+            textAlign: TextAlign.start,
+            style: AppTextConstants.bodyStyle(
+              context,
+            ).copyWith(color: AppColors.primary, fontSize: 12),
+            decoration: InputDecoration(
+              isDense: true,
+              filled: true,
+              fillColor: Colors.white,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 9,
+                vertical: 13,
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: AppColors.stroke),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: AppColors.stroke),
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -271,127 +384,142 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
             ? _alternativeController.text.trim()
             : null,
         patientNote: _noteController.text.trim(),
+        fullPack: _fullPack,
       ),
+    );
+  }
+
+  Widget _actions() {
+    return Row(
+      textDirection: .ltr,
+      children: [
+        Expanded(
+          child: ElevatedButton.icon(
+            key: ValueKey('submit-response-${widget.request.id}'),
+            onPressed: _submit,
+            icon: const Icon(Icons.check_circle_outline, size: 17),
+            label: Text(
+              context.tr('confirmResponse'),
+              textAlign: TextAlign.center,
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF00765F),
+              foregroundColor: Colors.white,
+              minimumSize: const Size.fromHeight(44),
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 9),
+        Expanded(
+          child: OutlinedButton.icon(
+            onPressed: () => widget.onUnavailable?.call(widget.request),
+            icon: const Icon(Icons.close, size: 17),
+            label: Text(context.tr('cancel')),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.grey,
+              backgroundColor: const Color(0xFFF0F1FF),
+              side: BorderSide.none,
+              minimumSize: const Size.fromHeight(44),
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
         color: Colors.white,
-        border: Border.all(color: AppColors.primary, width: 1.5),
-        borderRadius: BorderRadius.circular(17),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.primary.withValues(alpha: 0.08),
-            blurRadius: 8,
-            offset: const Offset(0, 3),
-          ),
-        ],
+        border: Border.all(color: AppColors.accent2, width: 2),
+        borderRadius: BorderRadius.circular(19),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              _badge(
-                text: context.tr(
-                  'receivedAgo',
-                  namedArgs: {
-                    'minutes': '${widget.request.receivedMinutesAgo}',
-                  },
-                ),
-                color: AppColors.grey,
-                icon: Icons.schedule,
-              ),
-              _badge(
-                text: context.tr(
-                  'timeRemaining',
-                  namedArgs: {
-                    'minutes': '${widget.request.responseMinutesRemaining}',
-                  },
-                ),
-                color: Colors.red.shade700,
-                icon: Icons.timer_outlined,
-              ),
-            ],
-          ),
+          _RequestStatusRow(request: widget.request),
+          const SizedBox(height: 11),
+          _RequestTitle(request: widget.request),
           const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      context.tr(widget.request.medicineNameKey),
-                      style: AppTextConstants.subheadingStyle(
-                        context,
-                      ).copyWith(color: AppColors.primary, fontSize: 17),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      context.tr(widget.request.detailsKey),
-                      style: AppTextConstants.bodyStyle(
-                        context,
-                      ).copyWith(color: AppColors.grey, fontSize: 13),
-                    ),
-                  ],
-                ),
-              ),
-              Text(
-                '${widget.request.availablePharmacies} ${context.tr('pharmacies')}',
-                style: AppTextConstants.bodyStyle(
-                  context,
-                ).copyWith(color: AppColors.accent2, fontSize: 12),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
+          Divider(height: 1, color: AppColors.stroke),
+          const SizedBox(height: 12),
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: const Color(0xFFF1F2FF),
-              borderRadius: BorderRadius.circular(13),
+              color: const Color(0xFFF0F1FF),
+              borderRadius: BorderRadius.circular(16),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  context.tr('availableQuantity'),
-                  style: AppTextConstants.subheadingStyle(
-                    context,
-                  ).copyWith(color: AppColors.primary, fontSize: 14),
-                ),
-                const SizedBox(height: 8),
                 Row(
+                  textDirection: .ltr,
                   children: [
-                    Expanded(
+                    _packOption(label: context.tr('fullPack'), selected: true),
+                    _packOption(label: context.tr('byTablet'), selected: false),
+                    const Spacer(),
+                    Flexible(
                       child: Text(
-                        context.tr('packs'),
-                        style: AppTextConstants.bodyStyle(
-                          context,
-                        ).copyWith(color: AppColors.grey, fontSize: 13),
-                      ),
-                    ),
-                    _stepper(),
-                  ],
-                ),
-                const Divider(height: 20),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        context.tr('offerAlternative'),
+                        context.tr('availableQuantity'),
+                        textAlign: TextAlign.end,
                         style: AppTextConstants.subheadingStyle(
                           context,
-                        ).copyWith(color: AppColors.primary, fontSize: 13),
+                        ).copyWith(color: AppColors.primary, fontSize: 12),
                       ),
                     ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.stroke),
+                  ),
+                  child: Row(
+                    textDirection: .ltr,
+                    children: [
+                      _stepButton(
+                        icon: Icons.add,
+                        onPressed: () => setState(() => _quantity++),
+                      ),
+                      Text(
+                        '$_quantity',
+                        style: AppTextConstants.bodyStyle(
+                          context,
+                        ).copyWith(color: AppColors.primary, fontSize: 14),
+                      ),
+                      _stepButton(
+                        icon: Icons.remove,
+                        onPressed: _quantity > 1
+                            ? () => setState(() => _quantity--)
+                            : null,
+                      ),
+                      const Spacer(),
+                      Text(
+                        context.tr('numberOfPacks'),
+                        style: AppTextConstants.bodyStyle(
+                          context,
+                        ).copyWith(color: AppColors.grey, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  textDirection: .ltr,
+                  children: [
                     Switch.adaptive(
                       activeThumbColor: AppColors.accent2,
                       value: _offerAlternative,
@@ -399,70 +527,81 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
                         _offerAlternative = value;
                       }),
                     ),
+                    const Spacer(),
+                    Flexible(
+                      child: Text(
+                        context.tr('offerAlternative'),
+                        textAlign: TextAlign.end,
+                        style: AppTextConstants.subheadingStyle(
+                          context,
+                        ).copyWith(color: AppColors.primary, fontSize: 12),
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Icon(Icons.swap_horiz, color: AppColors.accent2, size: 20),
                   ],
                 ),
                 if (_offerAlternative) ...[
-                  const SizedBox(height: 8),
-                  _input(
-                    label: context.tr('alternativeMedicine'),
-                    controller: _alternativeController,
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _alternativeController,
+                          textAlign: TextAlign.end,
+                          style: AppTextConstants.bodyStyle(
+                            context,
+                          ).copyWith(color: AppColors.primary, fontSize: 12),
+                          decoration: InputDecoration(
+                            isDense: true,
+                            filled: true,
+                            fillColor: Colors.white,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 12,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: BorderSide(
+                                color: AppColors.accent2.withValues(alpha: 0.5),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Icon(
+                        Icons.check_circle_outline,
+                        color: AppColors.accent2,
+                        size: 19,
+                      ),
+                    ],
                   ),
                 ],
-                const SizedBox(height: 10),
-                _input(
-                  label: context.tr('price'),
-                  controller: _priceController,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _input(
-                  label: context.tr('patientNote'),
-                  controller: _noteController,
-                ),
-                const SizedBox(height: 14),
-                SizedBox(
-                  height: 48,
-                  child: ElevatedButton.icon(
-                    key: ValueKey('submit-response-${widget.request.id}'),
-                    onPressed: _submit,
-                    icon: const Icon(Icons.check_circle_outline),
-                    label: Text(
-                      context.tr('confirmAndSendResponse'),
-                      textAlign: TextAlign.center,
-                      style: AppTextConstants.subheadingStyle(
-                        context,
-                      ).copyWith(color: Colors.white, fontSize: 13),
+                const SizedBox(height: 11),
+                Row(
+                  textDirection: .ltr,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _input(
+                      label: context.tr('patientNote'),
+                      controller: _noteController,
                     ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF00765F),
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
+                    const SizedBox(width: 8),
+                    _input(
+                      label: context.tr('price'),
+                      controller: _priceController,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
                       ),
                     ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 44,
-                  child: OutlinedButton(
-                    onPressed: () => widget.onUnavailable?.call(widget.request),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.grey,
-                      backgroundColor: const Color(0xFFE9EDFF),
-                      side: BorderSide.none,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    child: Text(context.tr('notAvailable')),
-                  ),
+                  ],
                 ),
               ],
             ),
           ),
+          const SizedBox(height: 11),
+          _actions(),
         ],
       ),
     );
@@ -483,66 +622,20 @@ class _CompactRequestCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
         color: Colors.white,
-        border: Border.all(color: AppColors.stroke),
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.primary.withValues(alpha: 0.04),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
-          ),
-        ],
+        borderRadius: BorderRadius.circular(17),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  context.tr(
-                    'timeRemaining',
-                    namedArgs: {
-                      'minutes': '${request.responseMinutesRemaining}',
-                    },
-                  ),
-                  style: AppTextConstants.bodyStyle(
-                    context,
-                  ).copyWith(color: AppColors.primary, fontSize: 12),
-                ),
-              ),
-              Text(
-                context.tr(
-                  'receivedAgo',
-                  namedArgs: {'minutes': '${request.receivedMinutesAgo}'},
-                ),
-                style: AppTextConstants.bodyStyle(
-                  context,
-                ).copyWith(color: AppColors.grey, fontSize: 12),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            context.tr(request.medicineNameKey),
-            textAlign: TextAlign.end,
-            style: AppTextConstants.subheadingStyle(
-              context,
-            ).copyWith(color: AppColors.primary, fontSize: 17),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            context.tr(request.detailsKey),
-            textAlign: TextAlign.end,
-            style: AppTextConstants.bodyStyle(
-              context,
-            ).copyWith(color: AppColors.grey, fontSize: 13),
-          ),
+          _RequestStatusRow(request: request),
+          const SizedBox(height: 11),
+          _RequestTitle(request: request),
           const SizedBox(height: 14),
           Row(
+            textDirection: .ltr,
             children: [
               Expanded(
                 child: ElevatedButton.icon(
@@ -553,9 +646,10 @@ class _CompactRequestCard extends StatelessWidget {
                       price: '',
                       alternativeMedicine: null,
                       patientNote: null,
+                      fullPack: true,
                     ),
                   ),
-                  icon: const Icon(Icons.edit_note),
+                  icon: const Icon(Icons.edit_note, size: 17),
                   label: Text(
                     context.tr('markAvailable'),
                     textAlign: TextAlign.center,
@@ -563,7 +657,8 @@ class _CompactRequestCard extends StatelessWidget {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF00765F),
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    minimumSize: const Size.fromHeight(42),
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
                     ),
@@ -574,16 +669,17 @@ class _CompactRequestCard extends StatelessWidget {
               Expanded(
                 child: OutlinedButton.icon(
                   onPressed: () => onUnavailable?.call(request),
-                  icon: const Icon(Icons.close),
+                  icon: const Icon(Icons.close, size: 17),
                   label: Text(
                     context.tr('notAvailable'),
                     textAlign: TextAlign.center,
                   ),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: AppColors.grey,
-                    backgroundColor: const Color(0xFFE9EDFF),
+                    backgroundColor: const Color(0xFFF0F1FF),
                     side: BorderSide.none,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    minimumSize: const Size.fromHeight(42),
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
                     ),

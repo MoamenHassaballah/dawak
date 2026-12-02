@@ -19,6 +19,7 @@ void main() {
     await tester.tap(find.text('Open email sheet'));
     await tester.pumpAndSettle();
 
+    await tester.enterText(find.byType(TextFormField), '');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(find.text('Please enter your email address'), findsOneWidget);
@@ -75,7 +76,10 @@ Widget _securitySheetApp() {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   ElevatedButton(
-                    onPressed: () => showPharmacyEmailUpdateSheet(context),
+                    onPressed: () => showPharmacyEmailUpdateSheet(
+                      context,
+                      initialEmail: 'current@example.com',
+                    ),
                     child: const Text('Open email sheet'),
                   ),
                   ElevatedButton(

@@ -1,17 +1,26 @@
+import 'dart:io';
+
+import 'package:dawak/models/pharmacy_profile.dart';
+import 'package:dawak/viewmodels/pharmacy_viewmodel.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/views/views_constants/app_text_constants.dart';
+import 'package:dawak/views/widgets/session_expired_dialog.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 
 class PharmacyEditAccountPage extends StatefulWidget {
   const PharmacyEditAccountPage({
     super.key,
-    required this.initialName,
-    this.initialStatus,
+    required this.initialProfile,
+    required this.viewModel,
+    required this.onSessionExpired,
   });
 
-  final String initialName;
-  final String? initialStatus;
+  final PharmacyProfile initialProfile;
+  final PharmacyViewModel viewModel;
+  final Future<void> Function() onSessionExpired;
 
   @override
   State<PharmacyEditAccountPage> createState() =>
@@ -19,20 +28,35 @@ class PharmacyEditAccountPage extends StatefulWidget {
 }
 
 class _PharmacyEditAccountPageState extends State<PharmacyEditAccountPage> {
+  final _formKey = GlobalKey<FormState>();
   late final TextEditingController _nameController;
-  final _emailController = TextEditingController();
-  final _phoneController = TextEditingController();
-  final _addressController = TextEditingController();
+  late final TextEditingController _descriptionController;
+  late final TextEditingController _emailController;
+  late final TextEditingController _phoneController;
+  late final TextEditingController _addressController;
+  final _imagePicker = ImagePicker();
+  Uint8List? _selectedImageBytes;
+  String? _selectedImageContentType;
+  bool _isSaving = false;
 
   @override
   void initState() {
     super.initState();
-    _nameController = TextEditingController(text: widget.initialName);
+    _nameController = TextEditingController(text: widget.initialProfile.name);
+    _descriptionController = TextEditingController(
+      text: widget.initialProfile.description ?? '',
+    );
+    _emailController = TextEditingController(text: widget.initialProfile.email);
+    _phoneController = TextEditingController(text: widget.initialProfile.phone);
+    _addressController = TextEditingController(
+      text: widget.initialProfile.address,
+    );
   }
 
   @override
   void dispose() {
     _nameController.dispose();
+    _descriptionController.dispose();
     _emailController.dispose();
     _phoneController.dispose();
     _addressController.dispose();
@@ -44,12 +68,18 @@ class _PharmacyEditAccountPageState extends State<PharmacyEditAccountPage> {
     required String label,
     required IconData icon,
     TextInputType? keyboardType,
+    String? Function(String?)? validator,
+    bool readOnly = false,
+    int maxLines = 1,
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: TextFormField(
         controller: controller,
         keyboardType: keyboardType,
+        readOnly: readOnly,
+        maxLines: maxLines,
+        validator: validator,
         style: AppTextConstants.bodyStyle(
           context,
         ).copyWith(color: AppColors.primary, fontSize: 15),
@@ -71,9 +101,156 @@ class _PharmacyEditAccountPageState extends State<PharmacyEditAccountPage> {
     );
   }
 
+  Future<void> _save() async {
+    if (_isSaving || !(_formKey.currentState?.validate() ?? false)) {
+      return;
+    }
+
+    setState(() => _isSaving = true);
+    final result = await widget.viewModel.updateProfile(
+      currentProfile: widget.initialProfile,
+      name: _nameController.text,
+      description: _descriptionController.text,
+      phone: _phoneController.text,
+      address: _addressController.text,
+      profileImageBytes: _selectedImageBytes,
+      profileImageContentType: _selectedImageContentType,
+    );
+    if (!mounted) {
+      return;
+    }
+    setState(() => _isSaving = false);
+
+    if (result.isSuccess) {
+      Navigator.of(context).pop(result.profile);
+      return;
+    }
+    if (result.failure == PharmacyProfileFailure.unauthorized) {
+      await showSessionExpiredDialog(context, onLogin: widget.onSessionExpired);
+      return;
+    }
+
+    final message = result.message?.trim();
+    final fallback = switch (result.failure) {
+      PharmacyProfileFailure.connection => context.tr('profileConnectionError'),
+      PharmacyProfileFailure.forbidden => context.tr('profileForbiddenError'),
+      PharmacyProfileFailure.missingSession ||
+      PharmacyProfileFailure.storage => context.tr('profileSessionError'),
+      _ => context.tr('profileSaveFailed'),
+    };
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message?.isNotEmpty == true ? message! : fallback),
+      ),
+    );
+  }
+
+  Future<void> _selectProfileImage() async {
+    try {
+      final image = await _imagePicker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 512,
+        maxHeight: 512,
+        imageQuality: 85,
+        requestFullMetadata: false,
+      );
+      if (image == null) {
+        return;
+      }
+
+      final imageBytes = await image.readAsBytes();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _selectedImageBytes = imageBytes;
+        _selectedImageContentType = image.mimeType;
+      });
+    } on PlatformException {
+      _showImageSelectionError();
+    } on FileSystemException {
+      _showImageSelectionError();
+    }
+  }
+
+  void _showImageSelectionError() {
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(context.tr('profileImagePickFailed'))),
+    );
+  }
+
+  Widget _avatar() {
+    return Tooltip(
+      message: context.tr('selectProfileImage'),
+      child: InkWell(
+        onTap: _selectProfileImage,
+        customBorder: const CircleBorder(),
+        child: SizedBox(
+          width: 124,
+          height: 124,
+          child: Stack(
+            children: [
+              Container(
+                width: 124,
+                height: 124,
+                decoration: BoxDecoration(
+                  color: AppColors.decoration,
+                  shape: BoxShape.circle,
+                ),
+                child: ClipOval(
+                  child: _selectedImageBytes != null
+                      ? Image.memory(
+                          _selectedImageBytes!,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Icon(
+                            Icons.local_pharmacy_outlined,
+                            color: AppColors.primary,
+                            size: 58,
+                          ),
+                        )
+                      : widget.initialProfile.image?.isNotEmpty == true
+                      ? Image.network(
+                          widget.initialProfile.image!,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Icon(
+                            Icons.local_pharmacy_outlined,
+                            color: AppColors.primary,
+                            size: 58,
+                          ),
+                        )
+                      : Icon(
+                          Icons.local_pharmacy_outlined,
+                          color: AppColors.primary,
+                          size: 58,
+                        ),
+                ),
+              ),
+              Positioned(
+                right: 2,
+                bottom: 2,
+                child: CircleAvatar(
+                  radius: 17,
+                  backgroundColor: Colors.white,
+                  child: Icon(
+                    Icons.edit_outlined,
+                    size: 18,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   String _statusLabel() {
-    final status = widget.initialStatus?.trim();
-    if (status == null || status.isEmpty) {
+    final status = widget.initialProfile.status.trim();
+    if (status.isEmpty) {
       return context.tr('accountStatusUnavailable');
     }
     return switch (status.toLowerCase()) {
@@ -152,48 +329,68 @@ class _PharmacyEditAccountPageState extends State<PharmacyEditAccountPage> {
                       ),
                     ),
                     const SizedBox(height: 18),
+                    Center(child: _avatar()),
+                    const SizedBox(height: 18),
                     Container(
                       padding: const EdgeInsets.fromLTRB(16, 18, 16, 4),
                       decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(14),
                       ),
-                      child: Column(
-                        children: [
-                          _field(
-                            controller: _nameController,
-                            label: 'pharmacyName',
-                            icon: Icons.local_pharmacy_outlined,
-                            keyboardType: TextInputType.name,
-                          ),
-                          _field(
-                            controller: _emailController,
-                            label: 'email',
-                            icon: Icons.email_outlined,
-                            keyboardType: TextInputType.emailAddress,
-                          ),
-                          _field(
-                            controller: _phoneController,
-                            label: 'phone',
-                            icon: Icons.phone_outlined,
-                            keyboardType: TextInputType.phone,
-                          ),
-                          _field(
-                            controller: _addressController,
-                            label: 'address',
-                            icon: Icons.location_on_outlined,
-                            keyboardType: TextInputType.streetAddress,
-                          ),
-                        ],
+                      child: Form(
+                        key: _formKey,
+                        child: Column(
+                          children: [
+                            _field(
+                              controller: _nameController,
+                              label: 'pharmacyName',
+                              icon: Icons.local_pharmacy_outlined,
+                              keyboardType: TextInputType.name,
+                              validator: (value) =>
+                                  value == null || value.trim().isEmpty
+                                  ? context.tr('nameRequired')
+                                  : null,
+                            ),
+                            _field(
+                              controller: _descriptionController,
+                              label: 'description',
+                              icon: Icons.description_outlined,
+                              keyboardType: TextInputType.multiline,
+                              maxLines: 3,
+                            ),
+                            _field(
+                              controller: _emailController,
+                              label: 'email',
+                              icon: Icons.email_outlined,
+                              keyboardType: TextInputType.emailAddress,
+                              readOnly: true,
+                            ),
+                            _field(
+                              controller: _phoneController,
+                              label: 'phone',
+                              icon: Icons.phone_outlined,
+                              keyboardType: TextInputType.phone,
+                              validator: (value) {
+                                if (value == null || value.trim().isEmpty) {
+                                  return context.tr('phoneRequired');
+                                }
+                                if (!RegExp(
+                                  r'^\+?[0-9]{7,15}$',
+                                ).hasMatch(value.trim())) {
+                                  return context.tr('phoneInvalid');
+                                }
+                                return null;
+                              },
+                            ),
+                            _field(
+                              controller: _addressController,
+                              label: 'address',
+                              icon: Icons.location_on_outlined,
+                              keyboardType: TextInputType.streetAddress,
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 14),
-                    Text(
-                      context.tr('pharmacyProfileApiPending'),
-                      textAlign: TextAlign.center,
-                      style: AppTextConstants.bodyStyle(
-                        context,
-                      ).copyWith(color: AppColors.grey, fontSize: 13),
                     ),
                     const SizedBox(height: 22),
                     Row(
@@ -212,13 +409,21 @@ class _PharmacyEditAccountPageState extends State<PharmacyEditAccountPage> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: ElevatedButton(
-                            onPressed: null,
+                            onPressed: _isSaving ? null : _save,
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.primary,
                               foregroundColor: Colors.white,
                               padding: const EdgeInsets.symmetric(vertical: 14),
                             ),
-                            child: Text(context.tr('save')),
+                            child: _isSaving
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : Text(context.tr('save')),
                           ),
                         ),
                       ],
