@@ -4,6 +4,7 @@ class LoginResponse {
     this.message,
     this.userId,
     this.userType,
+    this.accountStatus,
     this.firstName,
     this.accessToken,
     this.refreshToken,
@@ -27,6 +28,10 @@ class LoginResponse {
       userType: userMetadata is Map<String, dynamic>
           ? _stringValue(userMetadata['account_type'])
           : null,
+      accountStatus:
+          _accountStatus(user, userMetadata) ??
+          _stringValue(json['account_status']) ??
+          _stringValue(json['accountStatus']),
       firstName: _firstNameFromMetadata(userMetadata),
       accessToken: session is Map<String, dynamic>
           ? _stringValue(session['access_token'])
@@ -41,12 +46,28 @@ class LoginResponse {
   final String? message;
   final String? userId;
   final String? userType;
+  final String? accountStatus;
   final String? firstName;
   final String? accessToken;
   final String? refreshToken;
 }
 
 String? _stringValue(Object? value) => value is String ? value : null;
+
+String? _accountStatus(Object? user, Object? metadata) {
+  final metadataStatus = metadata is Map<String, dynamic>
+      ? _stringValue(metadata['account_status']) ??
+            _stringValue(metadata['status'])
+      : null;
+  if (metadataStatus != null) {
+    return metadataStatus;
+  }
+
+  if (user is Map<String, dynamic>) {
+    return _stringValue(user['account_status']) ?? _stringValue(user['status']);
+  }
+  return null;
+}
 
 String? _firstNameFromMetadata(Object? metadata) {
   if (metadata is! Map<String, dynamic>) {

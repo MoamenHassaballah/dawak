@@ -1,3 +1,4 @@
+import 'package:dawak/network/socket_service.dart';
 import 'package:dawak/splash_screen.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/viewmodels/auth_viewmodel.dart';
@@ -8,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  SocketService.instance.connect();
   await EasyLocalization.ensureInitialized();
 
   await Supabase.initialize(

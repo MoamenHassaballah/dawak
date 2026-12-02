@@ -125,6 +125,7 @@ void main() {
               'user_metadata': {
                 'account_type': 'patient',
                 'full_name': 'Test Patient',
+                'account_status': 'active',
               },
             },
             'session': {
@@ -155,6 +156,8 @@ void main() {
       expect(sessionStorage.userId, 'patient-id');
       expect(sessionStorage.userType, 'patient');
       expect(sessionStorage.firstName, 'Test');
+      expect(result.response?.accountStatus, 'active');
+      expect(sessionStorage.accountStatus, 'active');
     },
   );
 
@@ -256,6 +259,7 @@ class _MemoryAuthSessionStorage implements AuthSessionStorage {
   String? userId;
   String? userType;
   String? firstName;
+  String? accountStatus;
 
   @override
   Future<String?> readAccessToken() async => accessToken;
@@ -273,12 +277,16 @@ class _MemoryAuthSessionStorage implements AuthSessionStorage {
   Future<String?> readFirstName() async => firstName;
 
   @override
+  Future<String?> readAccountStatus() async => accountStatus;
+
+  @override
   Future<void> clearSession() async {
     accessToken = null;
     refreshToken = null;
     userId = null;
     userType = null;
     firstName = null;
+    accountStatus = null;
   }
 
   @override
@@ -288,11 +296,13 @@ class _MemoryAuthSessionStorage implements AuthSessionStorage {
     required String userId,
     required String userType,
     required String? firstName,
+    required String? accountStatus,
   }) async {
     this.accessToken = accessToken;
     this.refreshToken = refreshToken;
     this.userId = userId;
     this.userType = userType;
     this.firstName = firstName;
+    this.accountStatus = accountStatus;
   }
 }

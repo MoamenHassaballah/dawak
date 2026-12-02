@@ -9,6 +9,7 @@ abstract interface class AuthSessionStorage {
     required String userId,
     required String userType,
     required String? firstName,
+    required String? accountStatus,
   });
 
   Future<String?> readAccessToken();
@@ -16,6 +17,7 @@ abstract interface class AuthSessionStorage {
   Future<String?> readUserId();
   Future<String?> readUserType();
   Future<String?> readFirstName();
+  Future<String?> readAccountStatus();
   Future<void> clearSession();
 }
 
@@ -34,6 +36,7 @@ class SecureAuthSessionStorage implements AuthSessionStorage {
     required String userId,
     required String userType,
     required String? firstName,
+    required String? accountStatus,
   }) async {
     await _storage.write(
       key: _sessionKey,
@@ -43,6 +46,7 @@ class SecureAuthSessionStorage implements AuthSessionStorage {
         'userId': userId,
         'userType': userType,
         'firstName': firstName,
+        'accountStatus': accountStatus,
       }),
     );
   }
@@ -66,6 +70,10 @@ class SecureAuthSessionStorage implements AuthSessionStorage {
   @override
   Future<String?> readFirstName() async =>
       _stringValue((await _readSession())?['firstName']);
+
+  @override
+  Future<String?> readAccountStatus() async =>
+      _stringValue((await _readSession())?['accountStatus']);
 
   @override
   Future<void> clearSession() => _storage.delete(key: _sessionKey);

@@ -184,6 +184,7 @@ class AuthViewModel extends ChangeNotifier {
           userId: userId,
           userType: userType,
           firstName: loginResponse.firstName,
+          accountStatus: loginResponse.accountStatus,
         );
       } on PlatformException {
         return const LoginResult.failure(LoginFailure.storage);

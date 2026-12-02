@@ -88,6 +88,9 @@ class _MemoryAuthSessionStorage implements AuthSessionStorage {
   Future<String?> readFirstName() async => 'Stale Name';
 
   @override
+  Future<String?> readAccountStatus() async => null;
+
+  @override
   Future<void> clearSession() async {}
 
   @override
@@ -97,5 +100,6 @@ class _MemoryAuthSessionStorage implements AuthSessionStorage {
     required String userId,
     required String userType,
     required String? firstName,
+    required String? accountStatus,
   }) async {}
 }
