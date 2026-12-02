@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import 'package:dawak/network/socket_service.dart';
+import 'package:dawak/storage/auth_session_storage.dart';
 import 'package:dawak/views/pharmacy/pharmacy_requests_widget.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/views/views_constants/app_text_constants.dart';
@@ -307,6 +311,93 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(context.tr('pharmacyRequestIntegrationPending'))),
     );
+  }
+
+  late final AuthSessionStorage _sessionStorage;
+
+  @override
+  void initState() {
+    super.initState();
+    _initializeSocket();
+  }
+
+  Future<void> _initializeSocket() async {
+    _sessionStorage = SecureAuthSessionStorage();
+
+    try {
+      final accessToken = await _sessionStorage.readAccessToken();
+
+      if (!mounted || accessToken == null || accessToken.isEmpty) {
+        debugPrint('No access token found.');
+        return;
+      }
+
+      await SocketService.instance.connect(accessToken);
+
+      if (!mounted) return;
+
+      SocketService.instance.listenForNewRequests((request) {
+        if (!mounted) return;
+
+        debugPrint('Request ID: ${request['id']}');
+        debugPrint('Medicine: ${request['name']}');
+        unawaited(_showNewRequestDialog(request));
+      });
+    } catch (error) {
+      debugPrint('Socket initialization error: $error');
+    }
+  }
+
+  Future<void> _showNewRequestDialog(Map<String, dynamic> request) async {
+    final requestId = request['id']?.toString().trim() ?? '';
+    final medicineName = request['name']?.toString().trim() ?? '';
+    final imageUrl = request['image']?.toString().trim() ?? '';
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(context.tr('requestStatusNew')),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '${context.tr('requestId')}: $requestId',
+                textAlign: TextAlign.end,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '${context.tr('medicineName')}: ${medicineName.isEmpty ? context.tr('notProvided') : medicineName}',
+                textAlign: TextAlign.end,
+              ),
+              if (imageUrl.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Image.network(
+                  imageUrl,
+                  height: 220,
+                  fit: BoxFit.contain,
+                  errorBuilder: (context, error, stackTrace) =>
+                      const Icon(Icons.broken_image_outlined, size: 48),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(context.tr('ok')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    SocketService.instance.stopListeningForNewRequests();
+    super.dispose();
   }
 
   @override

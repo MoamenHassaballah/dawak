@@ -18,7 +18,7 @@ void main() {
     await EasyLocalization.ensureInitialized();
   });
 
-  testWidgets('loads the latest patient name for the home greeting', (
+  testWidgets('loads the greeting and submits requests from both actions', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1200, 1000);
@@ -26,22 +26,48 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
+    var createRequestCount = 0;
     final viewModel = PatientViewModel(
       api: BaseApi(
         client: MockClient((request) async {
-          expect(request.method, 'GET');
-          expect(request.url.path, '/patient/profile');
           expect(request.headers['Authorization'], 'Bearer access-token');
-          return http.Response(
-            jsonEncode({
-              'success': true,
-              'data': {
-                'name': 'Updated Patient',
-                'email': 'patient@example.com',
-                'phone': '01234567890',
-              },
-            }),
-            200,
+          if (request.method == 'GET') {
+            expect(request.url.path, '/patient/profile');
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'name': 'Updated Patient',
+                  'email': 'patient@example.com',
+                  'phone': '01234567890',
+                },
+              }),
+              200,
+            );
+          }
+
+          expect(request.method, 'POST');
+          expect(request.url.path, '/patient/requests');
+          expect(jsonDecode(request.body), {'name': 'Panadol'});
+          createRequestCount++;
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode({
+                'success': true,
+                'message': 'تم إنشاء طلب الدواء بنجاح.',
+                'request': {
+                  'id': 3,
+                  'created_at': '2026-12-02T12:45:48.766624+00:00',
+                  'name': 'Panadol',
+                  'image': null,
+                  'status': 'pending',
+                  'patient_id': 'patient-id',
+                  'visited_pharmacies': [],
+                },
+              }),
+            ),
+            201,
+            headers: {'content-type': 'application/json; charset=utf-8'},
           );
         }),
       ),
@@ -68,6 +94,22 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Hello, Updated Patient 👋'), findsOneWidget);
+
+    await tester.tap(find.text('New prescription'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Panadol');
+    await tester.tap(find.text('Create request'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('تم إنشاء طلب الدواء بنجاح.'), findsOneWidget);
+
+    await tester.tap(find.text('Order now'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Panadol');
+    await tester.tap(find.text('Create request'));
+    await tester.pumpAndSettle();
+
+    expect(createRequestCount, 2);
   });
 }
 

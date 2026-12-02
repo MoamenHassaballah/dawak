@@ -1,3 +1,4 @@
+import 'package:dawak/network/api_endpoints.dart';
 import 'package:flutter/material.dart';
 import 'package:socket_io_client/socket_io_client.dart' as IO;
 
@@ -6,31 +7,68 @@ class SocketService {
 
   SocketService._internal();
 
-  late IO.Socket socket;
+  IO.Socket? _socket;
 
-  void connect() {
-    socket = IO.io(
-      'http://localhost:3001',
+  IO.Socket get socket {
+    if (_socket == null) {
+      throw Exception('Socket has not been initialized. Call connect() first.');
+    }
+
+    return _socket!;
+  }
+
+  bool get isConnected => _socket?.connected ?? false;
+
+  Future<void> connect(String accessToken) async {
+    if (_socket != null) {
+      if (_socket!.connected) return;
+
+      // Avoid creating another socket if one is already connecting.
+      return;
+    }
+    _socket = IO.io(
+      ApiEndpoints.baseUrl,
       IO.OptionBuilder()
           .setTransports(['websocket'])
+          .setAuth({'token': accessToken})
           .enableAutoConnect()
           .build(),
     );
 
-    socket.onConnect((_) {
-      debugPrint('Socket connected: ${socket.id}');
+    _socket!.onConnect((_) {
+      debugPrint('Socket connected: ${_socket!.id}');
     });
 
-    socket.onDisconnect((_) {
+    _socket!.onDisconnect((_) {
       debugPrint('Socket disconnected');
     });
 
-    socket.onConnectError((error) {
+    _socket!.onConnectError((error) {
       debugPrint('Socket connection error: $error');
+    });
+
+    _socket!.on('new_request', (data) {
+      debugPrint('New medicine request: $data');
     });
   }
 
+  void listenForNewRequests(void Function(Map<String, dynamic>) onRequest) {
+    socket.off('new_request');
+
+    socket.on('new_request', (data) {
+      if (data is Map) {
+        onRequest(Map<String, dynamic>.from(data));
+      }
+    });
+  }
+
+  void stopListeningForNewRequests() {
+    _socket?.off('new_request');
+  }
+
   void disconnect() {
-    socket.disconnect();
+    _socket?.disconnect();
+    _socket?.dispose();
+    _socket = null;
   }
 }

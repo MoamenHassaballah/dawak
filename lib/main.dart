@@ -9,13 +9,17 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  SocketService.instance.connect();
+
   await EasyLocalization.ensureInitialized();
 
   await Supabase.initialize(
     url: 'https://mmdufssxglpvtoqiokpj.supabase.co',
     publishableKey: 'sb_publishable_yptyLvF1nElwUcLmZeEe2Q_5HfiVFPX',
   );
+
+  final session = Supabase.instance.client.auth.currentSession;
+  debugPrint("auth session: $session");
+  if (session != null) {}
 
   runApp(
     EasyLocalization(

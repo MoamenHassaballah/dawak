@@ -47,6 +47,21 @@ class PatientPasswordResult {
   final String? message;
 }
 
+class PatientRequestResult {
+  const PatientRequestResult.success(this.request, {this.message})
+    : isSuccess = true,
+      failure = null;
+
+  const PatientRequestResult.failure(this.failure, {this.message})
+    : isSuccess = false,
+      request = null;
+
+  final bool isSuccess;
+  final Map<String, dynamic>? request;
+  final PatientProfileFailure? failure;
+  final String? message;
+}
+
 class PatientViewModel extends ChangeNotifier {
   PatientViewModel({
     BaseApi? api,
@@ -100,6 +115,73 @@ class PatientViewModel extends ChangeNotifier {
       );
     } on FormatException {
       return const PatientProfileResult.failure(
+        PatientProfileFailure.invalidResponse,
+      );
+    } finally {
+      _setLoading(false);
+    }
+  }
+
+  Future<PatientRequestResult> createRequest({required String name}) async {
+    if (_isLoading) {
+      return const PatientRequestResult.failure(PatientProfileFailure.server);
+    }
+
+    _setLoading(true);
+    try {
+      final credentials = await _readCredentials();
+      if (credentials == null) {
+        return const PatientRequestResult.failure(
+          PatientProfileFailure.missingSession,
+        );
+      }
+
+      final response = await _api.post(
+        ApiEndpoints.patientRequests,
+        headers: {'Authorization': 'Bearer ${credentials.accessToken}'},
+        body: {'name': name.trim()},
+      );
+      final responseMessage = _messageFromBody(response.body);
+      if (!_isSuccessfulStatus(response.statusCode)) {
+        return PatientRequestResult.failure(switch (response.statusCode) {
+          401 => PatientProfileFailure.unauthorized,
+          403 => PatientProfileFailure.forbidden,
+          _ => PatientProfileFailure.server,
+        }, message: responseMessage);
+      }
+
+      final body = jsonDecode(response.body);
+      if (body is! Map<String, dynamic>) {
+        return const PatientRequestResult.failure(
+          PatientProfileFailure.invalidResponse,
+        );
+      }
+      if (body['success'] != true) {
+        return PatientRequestResult.failure(
+          PatientProfileFailure.server,
+          message: responseMessage,
+        );
+      }
+      final request = body['request'];
+      if (request is! Map<String, dynamic>) {
+        return PatientRequestResult.failure(
+          PatientProfileFailure.invalidResponse,
+          message: responseMessage,
+        );
+      }
+
+      return PatientRequestResult.success(request, message: responseMessage);
+    } on PlatformException catch (error) {
+      debugPrint('Could not read patient session: $error');
+      return const PatientRequestResult.failure(PatientProfileFailure.storage);
+    } on http.ClientException catch (error) {
+      debugPrint('Patient request creation failed: $error');
+      return const PatientRequestResult.failure(
+        PatientProfileFailure.connection,
+      );
+    } on FormatException catch (error) {
+      debugPrint('Patient request response is invalid: $error');
+      return const PatientRequestResult.failure(
         PatientProfileFailure.invalidResponse,
       );
     } finally {
@@ -207,9 +289,7 @@ class PatientViewModel extends ChangeNotifier {
     }
   }
 
-  Future<PatientProfileResult> updateEmail({
-    required String email,
-  }) async {
+  Future<PatientProfileResult> updateEmail({required String email}) async {
     if (_isLoading) {
       return const PatientProfileResult.failure(PatientProfileFailure.server);
     }
@@ -272,9 +352,7 @@ class PatientViewModel extends ChangeNotifier {
     required String newPassword,
   }) async {
     if (_isLoading) {
-      return const PatientPasswordResult.failure(
-        PatientProfileFailure.server,
-      );
+      return const PatientPasswordResult.failure(PatientProfileFailure.server);
     }
 
     _setLoading(true);
@@ -289,21 +367,15 @@ class PatientViewModel extends ChangeNotifier {
       final response = await _api.patch(
         ApiEndpoints.patientProfilePassword,
         headers: {'Authorization': 'Bearer ${credentials.accessToken}'},
-        body: {
-          'currentPassword': currentPassword,
-          'newPassword': newPassword,
-        },
+        body: {'currentPassword': currentPassword, 'newPassword': newPassword},
       );
       final message = _messageFromBody(response.body);
       if (!_isSuccessfulStatus(response.statusCode)) {
-        return PatientPasswordResult.failure(
-          switch (response.statusCode) {
-            401 => PatientProfileFailure.unauthorized,
-            403 => PatientProfileFailure.forbidden,
-            _ => PatientProfileFailure.server,
-          },
-          message: message,
-        );
+        return PatientPasswordResult.failure(switch (response.statusCode) {
+          401 => PatientProfileFailure.unauthorized,
+          403 => PatientProfileFailure.forbidden,
+          _ => PatientProfileFailure.server,
+        }, message: message);
       }
 
       final body = jsonDecode(response.body);
@@ -322,9 +394,7 @@ class PatientViewModel extends ChangeNotifier {
       return PatientPasswordResult.success(message: message);
     } on PlatformException catch (error) {
       debugPrint('Could not read patient session: $error');
-      return const PatientPasswordResult.failure(
-        PatientProfileFailure.storage,
-      );
+      return const PatientPasswordResult.failure(PatientProfileFailure.storage);
     } on http.ClientException catch (error) {
       debugPrint('Patient password update request failed: $error');
       return const PatientPasswordResult.failure(
