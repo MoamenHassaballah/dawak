@@ -1,6 +1,4 @@
 import 'dart:io';
-
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dawak/models/patient_profile.dart';
 import 'package:dawak/viewmodels/patient_viewmodel.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';

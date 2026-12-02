@@ -1,7 +1,3 @@
-import 'package:dawak/views/patient/patient_my_account_page.dart';
-import 'package:dawak/views/patient/patient_pharmacies_page.dart';
-import 'package:dawak/views/patient/patient_request_page.dart';
-import 'package:dawak/views/patient/patient_requests_history_page.dart';
 import 'package:dawak/views/pharmacy/pharmacy_account_page.dart';
 import 'package:dawak/views/pharmacy/pharmacy_main_requests_page.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
