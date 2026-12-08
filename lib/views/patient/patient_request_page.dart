@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:dawak/network/socket_service.dart';
+import 'package:dawak/storage/auth_session_storage.dart';
 import 'package:dawak/viewmodels/patient_viewmodel.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/views/views_constants/app_text_constants.dart';
@@ -10,9 +13,10 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 class PatientRequestPage extends StatefulWidget {
-  const PatientRequestPage({super.key, this.viewModel});
+  const PatientRequestPage({super.key, this.viewModel, this.responseStream});
 
   final PatientViewModel? viewModel;
+  final Stream<Map<String, dynamic>>? responseStream;
 
   @override
   State<PatientRequestPage> createState() => _PatientRequestPageState();
@@ -22,6 +26,8 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
   late final PatientViewModel _patientViewModel;
   late final bool _ownsViewModel;
   late Future<PatientProfileResult> _profileFuture;
+  late final AuthSessionStorage _sessionStorage;
+  StreamSubscription<Map<String, dynamic>>? _responseSubscription;
 
   @override
   void initState() {
@@ -29,6 +35,13 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
     _ownsViewModel = widget.viewModel == null;
     _patientViewModel = widget.viewModel ?? PatientViewModel();
     _profileFuture = _patientViewModel.getProfile();
+    _sessionStorage = SecureAuthSessionStorage();
+    final responseStream = widget.responseStream;
+    if (responseStream == null) {
+      _initializeSocket();
+    } else {
+      _responseSubscription = responseStream.listen(_handleNewResponse);
+    }
   }
 
   @override
@@ -36,6 +49,11 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
     if (_ownsViewModel) {
       _patientViewModel.dispose();
     }
+    final responseSubscription = _responseSubscription;
+    if (responseSubscription != null) {
+      unawaited(responseSubscription.cancel());
+    }
+    SocketService.instance.stopListeningForNewResponse();
     super.dispose();
   }
 
@@ -56,6 +74,104 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
         content: Text(
           message?.isNotEmpty == true ? message! : context.tr('requestCreated'),
         ),
+      ),
+    );
+  }
+
+  Future<void> _initializeSocket() async {
+    try {
+      final accessToken = await _sessionStorage.readAccessToken();
+
+      if (!mounted || accessToken == null || accessToken.isEmpty) {
+        debugPrint('No access token found.');
+        return;
+      }
+
+      await SocketService.instance.connect(accessToken);
+
+      if (!mounted) return;
+
+      SocketService.instance.listenForNewResponse(_handleNewResponse);
+    } catch (error) {
+      debugPrint('Socket initialization error: $error');
+    }
+  }
+
+  void _handleNewResponse(Map<String, dynamic> response) {
+    if (!mounted) {
+      return;
+    }
+
+    final responseData = response['response'] is Map
+        ? Map<String, dynamic>.from(response['response'] as Map)
+        : response;
+    if (responseData['id']?.toString().trim().isNotEmpty != true) {
+      debugPrint('Received a pharmacy response without an ID.');
+      return;
+    }
+
+    unawaited(_showNewResponseDialog(response));
+  }
+
+  Future<void> _showNewResponseDialog(Map<String, dynamic> notification) async {
+    final responseData = notification['response'] is Map
+        ? Map<String, dynamic>.from(notification['response'] as Map)
+        : notification;
+    final pharmacy = notification['pharmacy'] is Map
+        ? Map<String, dynamic>.from(notification['pharmacy'] as Map)
+        : null;
+    String displayValue(Object? value) {
+      final text = value?.toString().trim();
+      return text?.isNotEmpty == true ? text! : context.tr('notProvided');
+    }
+
+    final status = responseData['status'];
+    final statusText = status is bool
+        ? context.tr(
+            status ? 'responseStatusAvailable' : 'responseStatusUnavailable',
+          )
+        : displayValue(status);
+    final details = <(String, Object?)>[
+      ('responseId', responseData['id']),
+      ('requestId', responseData['request_id']),
+      ('responsePharmacyName', pharmacy?['name']),
+      ('responsePharmacyId', pharmacy?['id'] ?? responseData['pharmacy_id']),
+      ('responseCreatedAt', responseData['created_at']),
+      ('responsePrice', responseData['price']),
+      ('responseAmount', responseData['amount']),
+      ('responseNotes', responseData['notes']),
+    ];
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(context.tr('newPharmacyResponse')),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (label, value) in details)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    '${context.tr(label)}: ${displayValue(value)}',
+                    textAlign: TextAlign.end,
+                  ),
+                ),
+              Text(
+                '${context.tr('responseStatus')}: $statusText',
+                textAlign: TextAlign.end,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(context.tr('ok')),
+          ),
+        ],
       ),
     );
   }

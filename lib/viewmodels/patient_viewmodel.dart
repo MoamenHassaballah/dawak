@@ -137,7 +137,7 @@ class PatientViewModel extends ChangeNotifier {
       }
 
       final response = await _api.post(
-        ApiEndpoints.patientRequests,
+        ApiEndpoints.createRequests,
         headers: {'Authorization': 'Bearer ${credentials.accessToken}'},
         body: {'name': name.trim()},
       );

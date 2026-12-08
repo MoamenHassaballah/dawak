@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:dawak/views/pharmacy/pharmacy_main_requests_page.dart';
+import 'package:dawak/views/pharmacy/pharmacy_requests_widget.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,9 +14,11 @@ void main() {
     await EasyLocalization.ensureInitialized();
   });
 
-  testWidgets('renders dashboard and all request states at phone width', (
+  testWidgets('starts with an empty list and displays streamed requests', (
     tester,
   ) async {
+    final requests = StreamController<List<PharmacyRequest>>();
+    addTearDown(requests.close);
     tester.view.physicalSize = const Size(465, 1500);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -30,19 +35,55 @@ void main() {
             locale: context.locale,
             supportedLocales: context.supportedLocales,
             localizationsDelegates: context.localizationDelegates,
-            home: const Scaffold(body: PharmacyMainRequestsPage()),
+            home: Scaffold(
+              body: PharmacyMainRequestsPage(requestStream: requests.stream),
+            ),
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('أحدث الطلبات (2 جديدة)'), findsOneWidget);
-    expect(find.text('قيد الرد'), findsOneWidget);
-    expect(find.text('نشط'), findsOneWidget);
-    expect(find.text('منتهي'), findsOneWidget);
-    expect(find.text('لم يتم التوفر حتى الآن'), findsNWidgets(2));
-    expect(find.text('تم التوفر'), findsOneWidget);
+    expect(find.text('أحدث الطلبات (0 جديدة)'), findsOneWidget);
+    expect(find.text('قيد الرد'), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
+
+    requests.add([
+      const PharmacyRequest(
+        id: 'incoming-request',
+        medicineNameKey: 'concorName',
+        detailsKey: 'tabletPack',
+        receivedMinutesAgo: 0,
+        responseMinutesRemaining: 5,
+        availablePharmacies: 0,
+        isNew: true,
+        medicineName: 'Augmentin 1g',
+      ),
+    ]);
+    await tester.pumpAndSettle();
+
+    expect(find.text('أحدث الطلبات (1 جديدة)'), findsOneWidget);
+    expect(find.text('Augmentin 1g'), findsOneWidget);
+    expect(find.text('رقم الطلب: incoming-request'), findsNothing);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
+
+    await tester.tap(
+      find.byKey(const ValueKey('expand-request-incoming-request')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(TextField), findsNWidgets(3));
+    expect(find.text('رقم الطلب: incoming-request'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('collapse-request-incoming-request')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('collapse-request-incoming-request')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

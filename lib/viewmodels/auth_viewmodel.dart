@@ -75,6 +75,7 @@ class AuthViewModel extends ChangeNotifier {
     required double latitude,
     required double longitude,
     required String address,
+    required String legalDocs,
   }) {
     return _signup(
       endpoint: ApiEndpoints.pharmacySignup,
@@ -86,6 +87,7 @@ class AuthViewModel extends ChangeNotifier {
         'latitude': latitude.toString(),
         'longitude': longitude.toString(),
         'address': address.trim(),
+        'legal_docs': legalDocs,
       },
     );
   }

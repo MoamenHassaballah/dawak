@@ -15,6 +15,8 @@ class PharmacyRequest {
     this.isCompleted = false,
     this.isAvailable = false,
     this.isResponding = false,
+    this.medicineName,
+    this.imageUrl,
   });
 
   final String id;
@@ -27,6 +29,8 @@ class PharmacyRequest {
   final bool isCompleted;
   final bool isAvailable;
   final bool isResponding;
+  final String? medicineName;
+  final String? imageUrl;
 }
 
 class PharmacyRequestResponse {
@@ -41,11 +45,14 @@ class PharmacyRequestResponse {
 
   final PharmacyRequest request;
   final int quantity;
-  final String price;
+  final int price;
   final String? alternativeMedicine;
   final String? patientNote;
   final bool fullPack;
 }
+
+typedef PharmacyResponseHandler =
+    Future<bool> Function(PharmacyRequestResponse response);
 
 class PharmacyRequestsWidget extends StatefulWidget {
   const PharmacyRequestsWidget({
@@ -58,7 +65,7 @@ class PharmacyRequestsWidget extends StatefulWidget {
 
   final List<PharmacyRequest> initialRequests;
   final Stream<List<PharmacyRequest>>? requestStream;
-  final ValueChanged<PharmacyRequestResponse>? onSubmitResponse;
+  final PharmacyResponseHandler? onSubmitResponse;
   final ValueChanged<PharmacyRequest>? onMarkUnavailable;
 
   @override
@@ -66,6 +73,21 @@ class PharmacyRequestsWidget extends StatefulWidget {
 }
 
 class _PharmacyRequestsWidgetState extends State<PharmacyRequestsWidget> {
+  final Set<String> _dismissedRequestIds = {};
+
+  Future<bool> _submitResponse(PharmacyRequestResponse response) async {
+    final didSubmit = await widget.onSubmitResponse?.call(response) ?? false;
+    if (didSubmit && mounted) {
+      setState(() => _dismissedRequestIds.add(response.request.id));
+    }
+    return didSubmit;
+  }
+
+  void _removeRequest(PharmacyRequest request) {
+    widget.onMarkUnavailable?.call(request);
+    setState(() => _dismissedRequestIds.add(request.id));
+  }
+
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<List<PharmacyRequest>>(
@@ -79,7 +101,14 @@ class _PharmacyRequestsWidgetState extends State<PharmacyRequestsWidget> {
           );
         }
 
-        final requests = snapshot.data ?? widget.initialRequests;
+        final seenRequestIds = <String>{};
+        final requests = [...widget.initialRequests, ...?snapshot.data]
+            .where(
+              (request) =>
+                  !_dismissedRequestIds.contains(request.id) &&
+                  seenRequestIds.add(request.id),
+            )
+            .toList();
         final newCount = requests
             .where((request) => !request.isCompleted)
             .length;
@@ -108,22 +137,54 @@ class _PharmacyRequestsWidgetState extends State<PharmacyRequestsWidget> {
             ),
             for (final request in requests)
               Padding(
+                key: ValueKey(request.id),
                 padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
-                child: request.isNew
-                    ? _DetailedRequestCard(
-                        request: request,
-                        onSubmit: widget.onSubmitResponse,
-                        onUnavailable: widget.onMarkUnavailable,
-                      )
-                    : _CompactRequestCard(
-                        request: request,
-                        onUnavailable: widget.onMarkUnavailable,
-                        onAvailable: widget.onSubmitResponse,
-                      ),
+                child: _ExpandableRequestCard(
+                  request: request,
+                  onSubmit: _submitResponse,
+                  onUnavailable: _removeRequest,
+                ),
               ),
           ],
         );
       },
+    );
+  }
+}
+
+class _ExpandableRequestCard extends StatefulWidget {
+  const _ExpandableRequestCard({
+    required this.request,
+    required this.onSubmit,
+    required this.onUnavailable,
+  });
+
+  final PharmacyRequest request;
+  final PharmacyResponseHandler? onSubmit;
+  final ValueChanged<PharmacyRequest>? onUnavailable;
+
+  @override
+  State<_ExpandableRequestCard> createState() => _ExpandableRequestCardState();
+}
+
+class _ExpandableRequestCardState extends State<_ExpandableRequestCard> {
+  bool _isExpanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isExpanded) {
+      return _DetailedRequestCard(
+        request: widget.request,
+        onSubmit: widget.onSubmit,
+        onUnavailable: widget.onUnavailable,
+        onCollapse: () => setState(() => _isExpanded = false),
+      );
+    }
+
+    return _CompactRequestCard(
+      request: widget.request,
+      onUnavailable: widget.onUnavailable,
+      onExpand: () => setState(() => _isExpanded = true),
     );
   }
 }
@@ -215,9 +276,10 @@ class _StatusBadge extends StatelessWidget {
 }
 
 class _RequestTitle extends StatelessWidget {
-  const _RequestTitle({required this.request});
+  const _RequestTitle({required this.request, this.showRequestMetadata = true});
 
   final PharmacyRequest request;
+  final bool showRequestMetadata;
 
   @override
   Widget build(BuildContext context) {
@@ -225,7 +287,11 @@ class _RequestTitle extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          context.tr(request.medicineNameKey),
+          request.medicineName == null
+              ? context.tr(request.medicineNameKey)
+              : request.medicineName!.isEmpty
+              ? context.tr('notProvided')
+              : request.medicineName!,
           textAlign: TextAlign.end,
           style: AppTextConstants.subheadingStyle(
             context,
@@ -245,6 +311,26 @@ class _RequestTitle extends StatelessWidget {
             Icon(Icons.access_time, size: 16, color: AppColors.grey),
           ],
         ),
+        if (showRequestMetadata && request.medicineName != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            '${context.tr('requestId')}: ${request.id}',
+            textAlign: TextAlign.end,
+            style: AppTextConstants.bodyStyle(
+              context,
+            ).copyWith(color: AppColors.grey, fontSize: 12),
+          ),
+          if (request.imageUrl != null) ...[
+            const SizedBox(height: 12),
+            Image.network(
+              request.imageUrl!,
+              height: 140,
+              fit: BoxFit.contain,
+              errorBuilder: (context, error, stackTrace) =>
+                  const Icon(Icons.broken_image_outlined, size: 48),
+            ),
+          ],
+        ],
       ],
     );
   }
@@ -255,30 +341,33 @@ class _DetailedRequestCard extends StatefulWidget {
     required this.request,
     required this.onSubmit,
     required this.onUnavailable,
+    this.onCollapse,
   });
 
   final PharmacyRequest request;
-  final ValueChanged<PharmacyRequestResponse>? onSubmit;
+  final PharmacyResponseHandler? onSubmit;
   final ValueChanged<PharmacyRequest>? onUnavailable;
+  final VoidCallback? onCollapse;
 
   @override
   State<_DetailedRequestCard> createState() => _DetailedRequestCardState();
 }
 
 class _DetailedRequestCardState extends State<_DetailedRequestCard> {
-  final _priceController = TextEditingController(text: '48.50');
+  final _priceController = TextEditingController(text: '150');
   final _alternativeController = TextEditingController(text: 'Bystol 5mg');
   final _noteController = TextEditingController();
   int _quantity = 1;
   bool _offerAlternative = true;
   bool _fullPack = true;
+  bool _isSubmitting = false;
   bool _hasInitializedNote = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (!_hasInitializedNote) {
-      _noteController.text = context.tr('samplePatientNote');
+      _noteController.text = context.tr('defaultPharmacyResponseNote');
       _hasInitializedNote = true;
     }
   }
@@ -374,19 +463,43 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
     );
   }
 
-  void _submit() {
-    widget.onSubmit?.call(
-      PharmacyRequestResponse(
-        request: widget.request,
-        quantity: _quantity,
-        price: _priceController.text.trim(),
-        alternativeMedicine: _offerAlternative
-            ? _alternativeController.text.trim()
-            : null,
-        patientNote: _noteController.text.trim(),
-        fullPack: _fullPack,
-      ),
-    );
+  Future<void> _submit() async {
+    if (_isSubmitting) {
+      return;
+    }
+
+    final price = int.tryParse(_priceController.text.trim());
+    if (price == null || price < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.tr('requestPriceMustBeWholeNumber'))),
+      );
+      return;
+    }
+
+    final onSubmit = widget.onSubmit;
+    if (onSubmit == null) {
+      return;
+    }
+
+    setState(() => _isSubmitting = true);
+    try {
+      await onSubmit(
+        PharmacyRequestResponse(
+          request: widget.request,
+          quantity: _quantity,
+          price: price,
+          alternativeMedicine: _offerAlternative
+              ? _alternativeController.text.trim()
+              : null,
+          patientNote: _noteController.text.trim(),
+          fullPack: _fullPack,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+      }
+    }
   }
 
   Widget _actions() {
@@ -396,7 +509,7 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
         Expanded(
           child: ElevatedButton.icon(
             key: ValueKey('submit-response-${widget.request.id}'),
-            onPressed: _submit,
+            onPressed: _isSubmitting ? null : _submit,
             icon: const Icon(Icons.check_circle_outline, size: 17),
             label: Text(
               context.tr('confirmResponse'),
@@ -416,7 +529,9 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
         const SizedBox(width: 9),
         Expanded(
           child: OutlinedButton.icon(
-            onPressed: () => widget.onUnavailable?.call(widget.request),
+            onPressed: _isSubmitting
+                ? null
+                : () => widget.onUnavailable?.call(widget.request),
             icon: const Icon(Icons.close, size: 17),
             label: Text(context.tr('cancel')),
             style: OutlinedButton.styleFrom(
@@ -447,7 +562,20 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _RequestStatusRow(request: widget.request),
+          Row(
+            textDirection: .ltr,
+            children: [
+              Expanded(child: _RequestStatusRow(request: widget.request)),
+              if (widget.onCollapse != null)
+                IconButton(
+                  key: ValueKey('collapse-request-${widget.request.id}'),
+                  tooltip: context.tr('collapseRequest'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: widget.onCollapse,
+                  icon: const Icon(Icons.expand_less),
+                ),
+            ],
+          ),
           const SizedBox(height: 11),
           _RequestTitle(request: widget.request),
           const SizedBox(height: 12),
@@ -591,9 +719,7 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
                     _input(
                       label: context.tr('price'),
                       controller: _priceController,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
+                      keyboardType: TextInputType.number,
                     ),
                   ],
                 ),
@@ -612,12 +738,12 @@ class _CompactRequestCard extends StatelessWidget {
   const _CompactRequestCard({
     required this.request,
     required this.onUnavailable,
-    required this.onAvailable,
+    required this.onExpand,
   });
 
   final PharmacyRequest request;
   final ValueChanged<PharmacyRequest>? onUnavailable;
-  final ValueChanged<PharmacyRequestResponse>? onAvailable;
+  final VoidCallback onExpand;
 
   @override
   Widget build(BuildContext context) {
@@ -630,25 +756,29 @@ class _CompactRequestCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _RequestStatusRow(request: request),
-          const SizedBox(height: 11),
-          _RequestTitle(request: request),
+          InkWell(
+            key: ValueKey('expand-request-${request.id}'),
+            onTap: onExpand,
+            borderRadius: BorderRadius.circular(10),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _RequestStatusRow(request: request),
+                  const SizedBox(height: 11),
+                  _RequestTitle(request: request, showRequestMetadata: false),
+                ],
+              ),
+            ),
+          ),
           const SizedBox(height: 14),
           Row(
             textDirection: .ltr,
             children: [
               Expanded(
                 child: ElevatedButton.icon(
-                  onPressed: () => onAvailable?.call(
-                    PharmacyRequestResponse(
-                      request: request,
-                      quantity: 1,
-                      price: '',
-                      alternativeMedicine: null,
-                      patientNote: null,
-                      fullPack: true,
-                    ),
-                  ),
+                  onPressed: onExpand,
                   icon: const Icon(Icons.edit_note, size: 17),
                   label: Text(
                     context.tr('markAvailable'),
@@ -668,6 +798,7 @@ class _CompactRequestCard extends StatelessWidget {
               const SizedBox(width: 9),
               Expanded(
                 child: OutlinedButton.icon(
+                  key: ValueKey('unavailable-request-${request.id}'),
                   onPressed: () => onUnavailable?.call(request),
                   icon: const Icon(Icons.close, size: 17),
                   label: Text(

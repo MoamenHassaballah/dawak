@@ -40,7 +40,10 @@ void main() {
                       isNew: true,
                     ),
                   ],
-                  onSubmitResponse: (value) => response = value,
+                  onSubmitResponse: (value) async {
+                    response = value;
+                    return true;
+                  },
                 ),
               ),
             ),
@@ -48,6 +51,9 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('expand-request-request-1')));
     await tester.pumpAndSettle();
 
     final submitButton = find.byKey(
@@ -59,7 +65,14 @@ void main() {
 
     expect(response?.request.id, 'request-1');
     expect(response?.quantity, 1);
-    expect(response?.price, '48.50');
+    expect(response?.price, 150);
     expect(response?.fullPack, isTrue);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('expand-request-request-1')),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
   });
+
 }

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dawak/network/socket_service.dart';
 import 'package:dawak/storage/auth_session_storage.dart';
+import 'package:dawak/viewmodels/pharmacy_viewmodel.dart';
 import 'package:dawak/views/pharmacy/pharmacy_requests_widget.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/views/views_constants/app_text_constants.dart';
@@ -14,11 +15,13 @@ class PharmacyMainRequestsPage extends StatefulWidget {
     this.requestStream,
     this.onSubmitResponse,
     this.onMarkUnavailable,
+    this.viewModel,
   });
 
   final Stream<List<PharmacyRequest>>? requestStream;
-  final ValueChanged<PharmacyRequestResponse>? onSubmitResponse;
+  final PharmacyResponseHandler? onSubmitResponse;
   final ValueChanged<PharmacyRequest>? onMarkUnavailable;
+  final PharmacyViewModel? viewModel;
 
   @override
   State<PharmacyMainRequestsPage> createState() =>
@@ -26,38 +29,10 @@ class PharmacyMainRequestsPage extends StatefulWidget {
 }
 
 class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
-  static const _requests = [
-    PharmacyRequest(
-      id: 'request-1',
-      medicineNameKey: 'concorName',
-      detailsKey: 'tabletPack',
-      receivedMinutesAgo: 2,
-      responseMinutesRemaining: 7,
-      availablePharmacies: 2,
-      isNew: true,
-      isAvailable: false,
-      isResponding: true,
-    ),
-    PharmacyRequest(
-      id: 'request-2',
-      medicineNameKey: 'augmentinName',
-      detailsKey: 'syrupBottle',
-      receivedMinutesAgo: 6,
-      responseMinutesRemaining: 4,
-      availablePharmacies: 4,
-      isAvailable: false,
-    ),
-    PharmacyRequest(
-      id: 'request-3',
-      medicineNameKey: 'augmentinName',
-      detailsKey: 'syrupBottle',
-      receivedMinutesAgo: 10,
-      responseMinutesRemaining: 0,
-      availablePharmacies: 4,
-      isCompleted: true,
-      isAvailable: true,
-    ),
-  ];
+  final List<PharmacyRequest> _requests = [];
+  late final PharmacyViewModel _pharmacyViewModel;
+  late final bool _ownsViewModel;
+  late final AuthSessionStorage _sessionStorage;
 
   Widget _topBar() {
     return Container(
@@ -307,23 +282,65 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
     );
   }
 
-  void _showIntegrationPending() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(context.tr('pharmacyRequestIntegrationPending'))),
+  Future<bool> _submitResponse(PharmacyRequestResponse response) async {
+    final requestId = int.tryParse(response.request.id);
+    if (requestId == null) {
+      _showMessage(context.tr('requestResponseInvalidId'));
+      return false;
+    }
+
+    final result = await _pharmacyViewModel.submitRequestResponse(
+      requestId: requestId,
+      price: response.price,
+      amount: response.quantity,
+      notes: response.patientNote?.trim() ?? '',
     );
+    if (!mounted) {
+      return false;
+    }
+    if (!result.isSuccess) {
+      final message = result.message?.trim();
+      _showMessage(
+        message?.isNotEmpty == true
+            ? message!
+            : context.tr('pharmacyResponseSendFailed'),
+      );
+      return false;
+    }
+
+    final message = result.message?.trim();
+    _showMessage(
+      message?.isNotEmpty == true
+          ? message!
+          : context.tr('pharmacyResponseSent'),
+    );
+    return true;
   }
 
-  late final AuthSessionStorage _sessionStorage;
+  void _removeRequest(PharmacyRequest request) {
+    setState(() {
+      _requests.removeWhere(
+        (existingRequest) => existingRequest.id == request.id,
+      );
+    });
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
 
   @override
   void initState() {
     super.initState();
+    _ownsViewModel = widget.viewModel == null;
+    _pharmacyViewModel = widget.viewModel ?? PharmacyViewModel();
+    _sessionStorage = SecureAuthSessionStorage();
     _initializeSocket();
   }
 
   Future<void> _initializeSocket() async {
-    _sessionStorage = SecureAuthSessionStorage();
-
     try {
       final accessToken = await _sessionStorage.readAccessToken();
 
@@ -339,63 +356,47 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
       SocketService.instance.listenForNewRequests((request) {
         if (!mounted) return;
 
-        debugPrint('Request ID: ${request['id']}');
-        debugPrint('Medicine: ${request['name']}');
-        unawaited(_showNewRequestDialog(request));
+        final requestId = request['id']?.toString().trim() ?? '';
+        if (requestId.isEmpty) {
+          debugPrint('Received a pharmacy request without an ID.');
+          return;
+        }
+
+        if (_requests.any(
+          (existingRequest) => existingRequest.id == requestId,
+        )) {
+          return;
+        }
+
+        final medicineName = request['name']?.toString().trim() ?? '';
+        final imageUrl = request['image']?.toString().trim() ?? '';
+        setState(() {
+          _requests.insert(
+            0,
+            PharmacyRequest(
+              id: requestId,
+              medicineNameKey: '',
+              detailsKey: '',
+              receivedMinutesAgo: 0,
+              responseMinutesRemaining: 0,
+              availablePharmacies: 0,
+              isNew: true,
+              medicineName: medicineName,
+              imageUrl: imageUrl.isEmpty ? null : imageUrl,
+            ),
+          );
+        });
       });
     } catch (error) {
       debugPrint('Socket initialization error: $error');
     }
   }
 
-  Future<void> _showNewRequestDialog(Map<String, dynamic> request) async {
-    final requestId = request['id']?.toString().trim() ?? '';
-    final medicineName = request['name']?.toString().trim() ?? '';
-    final imageUrl = request['image']?.toString().trim() ?? '';
-
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(context.tr('requestStatusNew')),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '${context.tr('requestId')}: $requestId',
-                textAlign: TextAlign.end,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '${context.tr('medicineName')}: ${medicineName.isEmpty ? context.tr('notProvided') : medicineName}',
-                textAlign: TextAlign.end,
-              ),
-              if (imageUrl.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                Image.network(
-                  imageUrl,
-                  height: 220,
-                  fit: BoxFit.contain,
-                  errorBuilder: (context, error, stackTrace) =>
-                      const Icon(Icons.broken_image_outlined, size: 48),
-                ),
-              ],
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(context.tr('ok')),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   void dispose() {
+    if (_ownsViewModel) {
+      _pharmacyViewModel.dispose();
+    }
     SocketService.instance.stopListeningForNewRequests();
     super.dispose();
   }
@@ -428,10 +429,8 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
           PharmacyRequestsWidget(
             initialRequests: _requests,
             requestStream: widget.requestStream,
-            onSubmitResponse:
-                widget.onSubmitResponse ?? (_) => _showIntegrationPending(),
-            onMarkUnavailable:
-                widget.onMarkUnavailable ?? (_) => _showIntegrationPending(),
+            onSubmitResponse: widget.onSubmitResponse ?? _submitResponse,
+            onMarkUnavailable: widget.onMarkUnavailable ?? _removeRequest,
           ),
         ],
       ),

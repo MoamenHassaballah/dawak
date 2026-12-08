@@ -47,6 +47,19 @@ class PharmacyPasswordResult {
   final String? message;
 }
 
+class PharmacyResponseResult {
+  const PharmacyResponseResult.success({this.message})
+    : isSuccess = true,
+      failure = null;
+
+  const PharmacyResponseResult.failure(this.failure, {this.message})
+    : isSuccess = false;
+
+  final bool isSuccess;
+  final PharmacyProfileFailure? failure;
+  final String? message;
+}
+
 class PharmacyViewModel extends ChangeNotifier {
   PharmacyViewModel({
     BaseApi? api,
@@ -357,6 +370,80 @@ class PharmacyViewModel extends ChangeNotifier {
     } on FormatException catch (error) {
       debugPrint('Pharmacy password update returned invalid data: $error');
       return const PharmacyPasswordResult.failure(
+        PharmacyProfileFailure.invalidResponse,
+      );
+    } finally {
+      _setLoading(false);
+    }
+  }
+
+  Future<PharmacyResponseResult> submitRequestResponse({
+    required int requestId,
+    required int price,
+    required int amount,
+    required String notes,
+  }) async {
+    if (_isLoading) {
+      return const PharmacyResponseResult.failure(
+        PharmacyProfileFailure.server,
+      );
+    }
+
+    _setLoading(true);
+    try {
+      final accessToken = await _sessionStorage.readAccessToken();
+      if (accessToken?.trim().isNotEmpty != true) {
+        return const PharmacyResponseResult.failure(
+          PharmacyProfileFailure.missingSession,
+        );
+      }
+
+      final response = await _api.post(
+        ApiEndpoints.createRequestResponse,
+        headers: {'Authorization': 'Bearer $accessToken'},
+        body: {
+          'request_id': requestId,
+          'price': price,
+          'amount': amount,
+          'notes': notes,
+          'status': true,
+        },
+      );
+      final responseMessage = _messageFromBody(response.body);
+      if (!_isSuccessfulStatus(response.statusCode)) {
+        return PharmacyResponseResult.failure(
+          _failureTypeForStatus(response.statusCode),
+          message: responseMessage,
+        );
+      }
+
+      final body = jsonDecode(response.body);
+      if (body is! Map<String, dynamic>) {
+        return const PharmacyResponseResult.failure(
+          PharmacyProfileFailure.invalidResponse,
+        );
+      }
+      if (body['success'] != true) {
+        return PharmacyResponseResult.failure(
+          PharmacyProfileFailure.server,
+          message: responseMessage,
+        );
+      }
+
+      return PharmacyResponseResult.success(message: responseMessage);
+    } on PlatformException catch (error) {
+      debugPrint('Could not read pharmacy session: $error');
+      return const PharmacyResponseResult.failure(
+        PharmacyProfileFailure.storage,
+      );
+    } on http.ClientException catch (error) {
+      debugPrint('Pharmacy response request failed: $error');
+      return const PharmacyResponseResult.failure(
+        PharmacyProfileFailure.connection,
+      );
+    } on FormatException catch (error) {
+      debugPrint('Pharmacy response returned invalid data: $error');
+      return const PharmacyResponseResult.failure(
         PharmacyProfileFailure.invalidResponse,
       );
     } finally {

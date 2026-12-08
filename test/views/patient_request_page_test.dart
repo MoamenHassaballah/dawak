@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dawak/network/base_api.dart';
@@ -27,6 +28,8 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     var createRequestCount = 0;
+    final responses = StreamController<Map<String, dynamic>>();
+    addTearDown(responses.close);
     final viewModel = PatientViewModel(
       api: BaseApi(
         client: MockClient((request) async {
@@ -47,7 +50,7 @@ void main() {
           }
 
           expect(request.method, 'POST');
-          expect(request.url.path, '/patient/requests');
+          expect(request.url.path, '/requests/create');
           expect(jsonDecode(request.body), {'name': 'Panadol'});
           createRequestCount++;
           return http.Response.bytes(
@@ -86,7 +89,12 @@ void main() {
             locale: context.locale,
             supportedLocales: context.supportedLocales,
             localizationsDelegates: context.localizationDelegates,
-            home: Scaffold(body: PatientRequestPage(viewModel: viewModel)),
+            home: Scaffold(
+              body: PatientRequestPage(
+                viewModel: viewModel,
+                responseStream: responses.stream,
+              ),
+            ),
           ),
         ),
       ),
@@ -110,6 +118,32 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(createRequestCount, 2);
+
+    responses.add({
+      'id': 13,
+      'created_at': '2026-12-08T00:11:15.108283+00:00',
+      'status': true,
+      'price': 150,
+      'amount': 2,
+      'notes': 'Medicine is available. Ready for pickup.',
+      'request_id': 47,
+      'pharmacy_id': 'e8e18a73-6074-4673-9a28-dc8bd4ff1c9f',
+      'pharmacy': {
+        'id': 'e8e18a73-6074-4673-9a28-dc8bd4ff1c9f',
+        'name': 'Ph Moa',
+      },
+    });
+    await tester.pumpAndSettle();
+
+    expect(find.text('New pharmacy offer'), findsOneWidget);
+    expect(find.textContaining('Ph Moa'), findsOneWidget);
+    expect(
+      find.textContaining('Medicine is available. Ready for pickup.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('150'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
   });
 }
 

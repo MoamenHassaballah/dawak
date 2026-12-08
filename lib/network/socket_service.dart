@@ -62,8 +62,22 @@ class SocketService {
     });
   }
 
+  void listenForNewResponse(void Function(Map<String, dynamic>) onRequest) {
+    socket.off('new_response');
+
+    socket.on('new_response', (data) {
+      if (data is Map) {
+        onRequest(Map<String, dynamic>.from(data));
+      }
+    });
+  }
+
   void stopListeningForNewRequests() {
     _socket?.off('new_request');
+  }
+
+  void stopListeningForNewResponse() {
+    _socket?.off('new_response');
   }
 
   void disconnect() {

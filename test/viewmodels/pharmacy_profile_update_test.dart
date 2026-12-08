@@ -80,6 +80,57 @@ void main() {
     },
   );
 
+  test('posts the pharmacy response using the expected request body', () async {
+    const accessToken = 'pharmacy-access-token';
+    final viewModel = PharmacyViewModel(
+      api: BaseApi(
+        client: MockClient((request) async {
+          expect(request.method, 'POST');
+          expect(request.url.path, '/requests/response');
+          expect(request.headers['Authorization'], 'Bearer $accessToken');
+          expect(jsonDecode(request.body), {
+            'request_id': 47,
+            'price': 150,
+            'amount': 2,
+            'notes': 'Medicine is available. Ready for pickup.',
+            'status': true,
+          });
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode({
+                'success': true,
+                'message': 'تم إرسال عرض الصيدلية بنجاح.',
+                'response': {
+                  'id': 13,
+                  'request_id': 47,
+                  'price': 150,
+                  'amount': 2,
+                  'notes': 'Medicine is available. Ready for pickup.',
+                  'status': true,
+                },
+              }),
+            ),
+            201,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }),
+      ),
+      sessionStorage: _MemoryAuthSessionStorage('pharmacy-id', accessToken),
+    );
+    addTearDown(viewModel.dispose);
+
+    final result = await viewModel.submitRequestResponse(
+      requestId: 47,
+      price: 150,
+      amount: 2,
+      notes: 'Medicine is available. Ready for pickup.',
+    );
+
+    expect(result.isSuccess, isTrue);
+    expect(result.message, 'تم إرسال عرض الصيدلية بنجاح.');
+    expect(viewModel.isLoading, isFalse);
+  });
+
   test('uploads the image before PATCHing pharmacy profile data', () async {
     const userId = 'pharmacy-id';
     const accessToken = 'pharmacy-access-token';

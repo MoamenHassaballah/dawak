@@ -1,3 +1,4 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:dawak/extensions/context_ext.dart';
 import 'package:dawak/views/authentication/login_screen.dart';
 import 'package:dawak/views/authentication/select_address_page.dart';
@@ -7,7 +8,9 @@ import 'package:dawak/views/widgets/app_text.dart';
 import 'package:dawak/viewmodels/auth_viewmodel.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 class PharmacySignupScreen extends StatefulWidget {
   const PharmacySignupScreen({super.key});
@@ -26,6 +29,9 @@ class _PharmacySignupScreenState extends State<PharmacySignupScreen> {
   final _confirmPasswordController = TextEditingController();
   bool _isPasswordObscured = true;
   bool _isConfirmPasswordObscured = true;
+  bool _isSubmitting = false;
+  PlatformFile? _legalDocument;
+  Uint8List? _legalDocumentBytes;
   double? _addressLatitude;
   double? _addressLongitude;
 
@@ -74,15 +80,59 @@ class _PharmacySignupScreenState extends State<PharmacySignupScreen> {
       return;
     }
 
-    final result = await context.read<AuthViewModel>().signupPharmacy(
-      email: _emailController.text,
-      phone: _phoneController.text,
-      password: _passwordController.text,
-      pharmacyName: _nameController.text,
-      latitude: latitude,
-      longitude: longitude,
-      address: _addressController.text,
-    );
+    final legalDocument = _legalDocument;
+    final documentBytes = _legalDocumentBytes;
+    if (legalDocument == null || documentBytes == null) {
+      _showLegalDocumentMessage(context.tr('legalDocumentSelectionFailed'));
+      return;
+    }
+
+    final authViewModel = context.read<AuthViewModel>();
+    setState(() => _isSubmitting = true);
+    late final SignupResult result;
+    try {
+      final bucket = Supabase.instance.client.storage.from(
+        'pharmacies-documents',
+      );
+      final filePath =
+          'pharmacy_${DateTime.now().toUtc().microsecondsSinceEpoch}.pdf';
+      await bucket.uploadBinary(
+        filePath,
+        documentBytes,
+        fileOptions: const FileOptions(
+          cacheControl: '3600',
+          contentType: 'application/pdf',
+          upsert: false,
+        ),
+      );
+      final legalDocsUrl = bucket.getPublicUrl(filePath);
+
+      if (!mounted) {
+        return;
+      }
+
+      result = await authViewModel.signupPharmacy(
+        email: _emailController.text,
+        phone: _phoneController.text,
+        password: _passwordController.text,
+        pharmacyName: _nameController.text,
+        latitude: latitude,
+        longitude: longitude,
+        address: _addressController.text,
+        legalDocs: legalDocsUrl,
+      );
+    } on StorageException catch (error) {
+      debugPrint('Could not upload pharmacy legal document: $error');
+      if (mounted) {
+        _showLegalDocumentMessage(context.tr('legalDocumentUploadFailed'));
+      }
+      return;
+    } finally {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+      }
+    }
+
     if (!mounted) {
       return;
     }
@@ -126,6 +176,51 @@ class _PharmacySignupScreenState extends State<PharmacySignupScreen> {
     );
   }
 
+  Future<void> _pickLegalDocument(
+    FormFieldState<PlatformFile> fieldState,
+  ) async {
+    try {
+      final file = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: ['pdf'],
+      );
+      if (!mounted || file == null) {
+        return;
+      }
+
+      if (file.extension?.toLowerCase() != 'pdf') {
+        _showLegalDocumentMessage(context.tr('legalDocumentSelectionFailed'));
+        return;
+      }
+
+      final bytes = await file.readAsBytes();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _legalDocument = file;
+        _legalDocumentBytes = bytes;
+      });
+      fieldState.didChange(file);
+    } on PlatformException catch (error) {
+      debugPrint('Could not select pharmacy legal document: $error');
+      if (mounted) {
+        _showLegalDocumentMessage(context.tr('legalDocumentSelectionFailed'));
+      }
+    } on Exception catch (error) {
+      debugPrint('Could not read pharmacy legal document: $error');
+      if (mounted) {
+        _showLegalDocumentMessage(context.tr('legalDocumentSelectionFailed'));
+      }
+    }
+  }
+
+  void _showLegalDocumentMessage(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
   InputDecoration _decoration(
     BuildContext context,
     String label,
@@ -162,7 +257,7 @@ class _PharmacySignupScreenState extends State<PharmacySignupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isLoading = context.watch<AuthViewModel>().isLoading;
+    final isLoading = context.watch<AuthViewModel>().isLoading || _isSubmitting;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -357,6 +452,79 @@ class _PharmacySignupScreenState extends State<PharmacySignupScreen> {
                           },
                           onTapOutside: (_) => FocusScope.of(context).unfocus(),
                         ),
+                        const SizedBox(height: 16),
+                        FormField<PlatformFile>(
+                          validator: (_) => _legalDocument == null
+                              ? context.tr('legalDocumentRequired')
+                              : null,
+                          builder: (fieldState) => Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      context.tr('pharmacyLegalDocuments'),
+                                      textAlign: TextAlign.end,
+                                      style: AppTextConstants.bodyStyle(context)
+                                          .copyWith(
+                                            color: AppColors.primary,
+                                            fontSize: 17,
+                                          ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  ElevatedButton.icon(
+                                    onPressed: isLoading
+                                        ? null
+                                        : () => _pickLegalDocument(fieldState),
+                                    icon: const Icon(
+                                      Icons.upload_file,
+                                      size: 20,
+                                    ),
+                                    label: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: 140,
+                                      ),
+                                      child: Text(
+                                        _legalDocument?.name ??
+                                            context.tr('selectPdf'),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    style: ElevatedButton.styleFrom(
+                                      foregroundColor: Colors.white,
+                                      backgroundColor: const Color(0xFF6D8F98),
+                                      minimumSize: const Size(0, 58),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 18,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(18),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (fieldState.hasError) ...[
+                                const SizedBox(height: 6),
+                                Align(
+                                  alignment: AlignmentDirectional.centerEnd,
+                                  child: Text(
+                                    fieldState.errorText!,
+                                    style: TextStyle(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.error,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -387,11 +555,12 @@ class _PharmacySignupScreenState extends State<PharmacySignupScreen> {
                           ),
                   ),
                   const SizedBox(height: 24),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
                     children: [
                       AppText(text: 'alreadyHaveAccount'),
-                      const SizedBox(width: 8),
                       InkWell(
                         onTap: () =>
                             context.pushReplacement(const LoginScreen()),

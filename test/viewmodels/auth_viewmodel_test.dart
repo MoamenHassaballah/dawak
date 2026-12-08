@@ -79,6 +79,7 @@ void main() {
           'latitude': '12.22',
           'longitude': '30.4343',
           'address': 'Pharmacy address',
+          'legal_docs': 'https://example.com/pharmacy-documents/license.pdf',
         });
         return http.Response(
           jsonEncode({'success': true, 'message': 'Signup successful.'}),
@@ -96,6 +97,7 @@ void main() {
         latitude: 12.22,
         longitude: 30.4343,
         address: 'Pharmacy address',
+        legalDocs: 'https://example.com/pharmacy-documents/license.pdf',
       );
 
       expect(result.isSuccess, isTrue);
