@@ -11,6 +11,78 @@ import 'package:http/testing.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 void main() {
+  test(
+    'uploads a request image before creating the request with its URL',
+    () async {
+      const userId = 'patient-id';
+      const accessToken = 'patient-access-token';
+      var uploadCompleted = false;
+      String? imageUrl;
+
+      final supabaseClient = SupabaseClient(
+        'https://project.supabase.co',
+        'test-publishable-key',
+        httpClient: MockClient((request) async {
+          expect(request.method, 'POST');
+          expect(
+            request.url.path,
+            startsWith('/storage/v1/object/request-image/$userId/'),
+          );
+          expect(request.headers['Authorization'], 'Bearer $accessToken');
+          expect(
+            String.fromCharCodes(request.bodyBytes).toLowerCase(),
+            contains('content-type: image/png'),
+          );
+          expect(request.bodyBytes, contains(137));
+          final objectPath = request.url.path
+              .split('/storage/v1/object/request-image/')
+              .last;
+          imageUrl =
+              'https://project.supabase.co/storage/v1/object/public/request-image/$objectPath';
+          uploadCompleted = true;
+          return http.Response(
+            jsonEncode({'Key': 'request-image/$objectPath'}),
+            200,
+          );
+        }),
+      );
+      addTearDown(supabaseClient.dispose);
+
+      final viewModel = PatientViewModel(
+        api: BaseApi(
+          client: MockClient((request) async {
+            expect(uploadCompleted, isTrue);
+            expect(request.method, 'POST');
+            expect(request.url.path, '/requests/create');
+            expect(request.headers['Authorization'], 'Bearer $accessToken');
+            expect(jsonDecode(request.body), {
+              'name': 'Panadol',
+              'image': imageUrl,
+            });
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'request': {'id': 3, 'name': 'Panadol', 'image': imageUrl},
+              }),
+              201,
+            );
+          }),
+        ),
+        sessionStorage: _MemoryAuthSessionStorage(userId, accessToken),
+        client: supabaseClient,
+      );
+      addTearDown(viewModel.dispose);
+
+      final result = await viewModel.createRequest(
+        name: 'Panadol',
+        imageBytes: Uint8List.fromList([137, 80, 78, 71]),
+        imageContentType: 'image/png',
+      );
+
+      expect(result.isSuccess, isTrue);
+    },
+  );
+
   test('uploads under the user ID before updating the profile URL', () async {
     const userId = 'patient-id';
     const accessToken = 'patient-access-token';

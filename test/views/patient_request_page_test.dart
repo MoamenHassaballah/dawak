@@ -4,7 +4,9 @@ import 'dart:convert';
 import 'package:dawak/network/base_api.dart';
 import 'package:dawak/storage/auth_session_storage.dart';
 import 'package:dawak/viewmodels/patient_viewmodel.dart';
+import 'package:dawak/viewmodels/patient_requests_repository.dart';
 import 'package:dawak/views/patient/patient_request_page.dart';
+import 'package:dawak/views/widgets/patient_request_widget.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -35,14 +37,37 @@ void main() {
         client: MockClient((request) async {
           expect(request.headers['Authorization'], 'Bearer access-token');
           if (request.method == 'GET') {
-            expect(request.url.path, '/patient/profile');
+            if (request.url.path == '/patient/profile') {
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': {
+                    'name': 'Updated Patient',
+                    'email': 'patient@example.com',
+                    'phone': '01234567890',
+                  },
+                }),
+                200,
+              );
+            }
+
+            expect(request.url.path, '/data-lists/requests');
+            expect(request.url.queryParameters, {
+              'today': 'true',
+              'page': '1',
+              'limit': '20',
+            });
             return http.Response(
               jsonEncode({
                 'success': true,
-                'data': {
-                  'name': 'Updated Patient',
-                  'email': 'patient@example.com',
-                  'phone': '01234567890',
+                'requests': [],
+                'pagination': {
+                  'page': 1,
+                  'limit': 20,
+                  'total': 0,
+                  'totalPages': 0,
+                  'hasNextPage': false,
+                  'hasPreviousPage': false,
                 },
               }),
               200,
@@ -59,7 +84,7 @@ void main() {
                 'success': true,
                 'message': 'تم إنشاء طلب الدواء بنجاح.',
                 'request': {
-                  'id': 3,
+                  'id': createRequestCount,
                   'created_at': '2026-12-02T12:45:48.766624+00:00',
                   'name': 'Panadol',
                   'image': null,
@@ -77,6 +102,36 @@ void main() {
       sessionStorage: _MemoryAuthSessionStorage(),
     );
     addTearDown(viewModel.dispose);
+    final requestsRepository = PatientRequestsRepository(
+      api: BaseApi(
+        client: MockClient((request) async {
+          expect(request.headers['Authorization'], 'Bearer access-token');
+          expect(request.url.path, '/data-lists/requests');
+          expect(request.url.queryParameters, {
+            'today': 'true',
+            'page': '1',
+            'limit': '20',
+          });
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'requests': [],
+              'pagination': {
+                'page': 1,
+                'limit': 20,
+                'total': 0,
+                'totalPages': 0,
+                'hasNextPage': false,
+                'hasPreviousPage': false,
+              },
+            }),
+            200,
+          );
+        }),
+      ),
+      sessionStorage: _MemoryAuthSessionStorage(),
+    );
+    addTearDown(requestsRepository.dispose);
 
     await tester.pumpWidget(
       EasyLocalization(
@@ -92,7 +147,9 @@ void main() {
             home: Scaffold(
               body: PatientRequestPage(
                 viewModel: viewModel,
+                requestsRepository: requestsRepository,
                 responseStream: responses.stream,
+                sessionStorage: _MemoryAuthSessionStorage(),
               ),
             ),
           ),
@@ -102,14 +159,30 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Hello, Updated Patient 👋'), findsOneWidget);
+    expect(find.text('Disconnected'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.byType(PatientRequestWidget), findsNothing);
+    expect(find.text('No recent requests yet.'), findsOneWidget);
 
     await tester.tap(find.text('New prescription'));
     await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('image-picker-actions')),
+        matching: find.byType(OutlinedButton),
+      ),
+      findsNWidgets(2),
+    );
     await tester.enterText(find.byType(TextFormField), 'Panadol');
     await tester.tap(find.text('Create request'));
     await tester.pumpAndSettle();
 
     expect(find.text('تم إنشاء طلب الدواء بنجاح.'), findsOneWidget);
+    expect(find.byType(PatientRequestWidget), findsOneWidget);
+    expect(find.text('Panadol'), findsOneWidget);
+    expect(find.text('No recent requests yet.'), findsNothing);
 
     await tester.tap(find.text('Order now'));
     await tester.pumpAndSettle();
@@ -118,6 +191,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(createRequestCount, 2);
+    expect(find.byType(PatientRequestWidget), findsNWidgets(2));
+    expect(find.text('Panadol'), findsNWidgets(2));
+
+    await tester.tap(find.byKey(const ValueKey('request-card-2')));
+    await tester.pumpAndSettle();
+    expect(find.text('Request details'), findsOneWidget);
+    expect(find.text('Waiting for pharmacy replies'), findsOneWidget);
 
     responses.add({
       'id': 13,
@@ -126,7 +206,7 @@ void main() {
       'price': 150,
       'amount': 2,
       'notes': 'Medicine is available. Ready for pickup.',
-      'request_id': 47,
+      'request_id': 2,
       'pharmacy_id': 'e8e18a73-6074-4673-9a28-dc8bd4ff1c9f',
       'pharmacy': {
         'id': 'e8e18a73-6074-4673-9a28-dc8bd4ff1c9f',
@@ -135,15 +215,13 @@ void main() {
     });
     await tester.pumpAndSettle();
 
-    expect(find.text('New pharmacy offer'), findsOneWidget);
-    expect(find.textContaining('Ph Moa'), findsOneWidget);
-    expect(
-      find.textContaining('Medicine is available. Ready for pickup.'),
-      findsOneWidget,
-    );
+    expect(find.text('Pharmacy replies (1)'), findsOneWidget);
+    expect(find.text('Ph Moa'), findsOneWidget);
     expect(find.textContaining('150'), findsOneWidget);
-    await tester.tap(find.text('OK'));
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
+    expect(find.text('1'), findsOneWidget);
   });
 }
 

@@ -11,6 +11,9 @@ class PatientRequestWidget extends StatelessWidget {
     required this.acceptedCount,
     required this.rejectedCount,
     this.isActive = false,
+    this.translateName = true,
+    this.translateDate = true,
+    this.onTap,
   });
 
   final String name;
@@ -18,6 +21,9 @@ class PatientRequestWidget extends StatelessWidget {
   final int acceptedCount;
   final int rejectedCount;
   final bool isActive;
+  final bool translateName;
+  final bool translateDate;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -41,7 +47,7 @@ class PatientRequestWidget extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  context.tr(name),
+                  translateName ? context.tr(name) : name,
                   style: AppTextConstants.subheadingStyle(
                     context,
                   ).copyWith(fontSize: 19, color: AppColors.primary),
@@ -58,7 +64,7 @@ class PatientRequestWidget extends StatelessWidget {
               const Icon(Icons.access_time, color: Colors.blueGrey, size: 18),
               const SizedBox(width: 6),
               Text(
-                context.tr(date),
+                translateDate ? context.tr(date) : date,
                 style: AppTextConstants.bodyStyle(
                   context,
                 ).copyWith(fontSize: 14, color: Colors.blueGrey),
@@ -108,18 +114,25 @@ class PatientRequestWidget extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
-      child: isActive
-          ? Container(
-              padding: const EdgeInsets.all(2),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(25),
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF007A61), Color(0xFF78E5BF)],
-                ),
-              ),
-              child: card,
-            )
-          : card,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(25),
+          child: isActive
+              ? Container(
+                  padding: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(25),
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF007A61), Color(0xFF78E5BF)],
+                    ),
+                  ),
+                  child: card,
+                )
+              : card,
+        ),
+      ),
     );
   }
 }

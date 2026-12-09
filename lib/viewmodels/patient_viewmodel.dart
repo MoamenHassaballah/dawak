@@ -72,6 +72,7 @@ class PatientViewModel extends ChangeNotifier {
        _supabaseClient = client;
 
   static const _profileImageBucket = 'patient_images';
+  static const _requestImageBucket = 'request-image';
   final BaseApi _api;
   final AuthSessionStorage _sessionStorage;
   final SupabaseClient? _supabaseClient;
@@ -122,7 +123,11 @@ class PatientViewModel extends ChangeNotifier {
     }
   }
 
-  Future<PatientRequestResult> createRequest({required String name}) async {
+  Future<PatientRequestResult> createRequest({
+    required String name,
+    Uint8List? imageBytes,
+    String? imageContentType,
+  }) async {
     if (_isLoading) {
       return const PatientRequestResult.failure(PatientProfileFailure.server);
     }
@@ -136,10 +141,23 @@ class PatientViewModel extends ChangeNotifier {
         );
       }
 
+      final imageUrl = imageBytes == null
+          ? null
+          : await _uploadRequestImage(
+              userId: credentials.userId,
+              accessToken: credentials.accessToken,
+              imageBytes: imageBytes,
+              contentType: imageContentType,
+            );
+      final requestData = <String, dynamic>{'name': name.trim()};
+      if (imageUrl != null) {
+        requestData['image'] = imageUrl;
+      }
+
       final response = await _api.post(
         ApiEndpoints.createRequests,
         headers: {'Authorization': 'Bearer ${credentials.accessToken}'},
-        body: {'name': name.trim()},
+        body: requestData,
       );
       final responseMessage = _messageFromBody(response.body);
       if (!_isSuccessfulStatus(response.statusCode)) {
@@ -171,6 +189,14 @@ class PatientViewModel extends ChangeNotifier {
       }
 
       return PatientRequestResult.success(request, message: responseMessage);
+    } on StorageException catch (error) {
+      debugPrint(
+        'Request image upload failed (${error.statusCode}): ${error.message}',
+      );
+      return PatientRequestResult.failure(
+        PatientProfileFailure.server,
+        message: error.message,
+      );
     } on PlatformException catch (error) {
       debugPrint('Could not read patient session: $error');
       return const PatientRequestResult.failure(PatientProfileFailure.storage);
@@ -434,6 +460,30 @@ class PatientViewModel extends ChangeNotifier {
     final url = imageStorage.getPublicUrl(userId);
     debugPrint('Profile image uploaded to Supabase Storage: $url');
     return url;
+  }
+
+  Future<String> _uploadRequestImage({
+    required String userId,
+    required String accessToken,
+    required Uint8List imageBytes,
+    required String? contentType,
+  }) async {
+    final storage = (_supabaseClient ?? Supabase.instance.client).storage;
+    storage.setAuth(accessToken);
+
+    final imageStorage = storage.from(_requestImageBucket);
+    final objectPath = '$userId/${DateTime.now().microsecondsSinceEpoch}';
+    await imageStorage.uploadBinary(
+      objectPath,
+      imageBytes,
+      fileOptions: FileOptions(
+        cacheControl: '0',
+        contentType: contentType ?? 'image/jpeg',
+        upsert: true,
+      ),
+    );
+
+    return imageStorage.getPublicUrl(objectPath);
   }
 
   Future<_PatientCredentials?> _readCredentials() async {

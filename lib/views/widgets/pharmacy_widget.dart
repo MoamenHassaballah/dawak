@@ -13,7 +13,7 @@ class PharmacyWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 150,
+      constraints: const BoxConstraints(minHeight: 150),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
@@ -77,12 +77,15 @@ class PharmacyWidget extends StatelessWidget {
                       size: 20,
                     ),
                     const SizedBox(width: 8),
-                    AppText(
-                      text: phone ?? "01000000000",
-                      translate: false,
-                      style: AppTextConstants.bodyStyle(
-                        context,
-                      ).copyWith(fontSize: 16),
+                    Expanded(
+                      child: AppText(
+                        text: phone ?? "01000000000",
+                        translate: false,
+                        maxLines: 1,
+                        style: AppTextConstants.bodyStyle(
+                          context,
+                        ).copyWith(fontSize: 16),
+                      ),
                     ),
                   ],
                 ),
@@ -94,7 +97,7 @@ class PharmacyWidget extends StatelessWidget {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(22),
               child: Container(
-                height: double.infinity,
+                height: 118,
                 color: AppColors.background,
                 child: Image.asset(
                   "assets/images/pharm_placeholder.png",

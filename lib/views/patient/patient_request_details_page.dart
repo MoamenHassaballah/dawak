@@ -1,0 +1,547 @@
+import 'dart:async';
+
+import 'package:dawak/network/socket_service.dart';
+import 'package:dawak/views/views_constants/app_colors.dart';
+import 'package:dawak/views/views_constants/app_text_constants.dart';
+import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+class PatientRequestDetailsPage extends StatefulWidget {
+  const PatientRequestDetailsPage({
+    super.key,
+    required this.request,
+    required this.responses,
+    this.responseStream,
+  });
+
+  final Map<String, dynamic> request;
+  final List<Map<String, dynamic>> responses;
+  final Stream<Map<String, dynamic>>? responseStream;
+
+  @override
+  State<PatientRequestDetailsPage> createState() =>
+      _PatientRequestDetailsPageState();
+}
+
+class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
+  late final StreamSubscription<Map<String, dynamic>> _responseSubscription;
+  late final List<Map<String, dynamic>> _responses;
+  _ResponseFilter _filter = _ResponseFilter.all;
+
+  @override
+  void initState() {
+    super.initState();
+    _responses = widget.responses
+        .map((response) => Map<String, dynamic>.from(response))
+        .toList();
+    _responseSubscription = (widget.responseStream ??
+            SocketService.instance.newResponses)
+        .listen(_handleNewResponse);
+  }
+
+  @override
+  void dispose() {
+    unawaited(_responseSubscription.cancel());
+    super.dispose();
+  }
+
+  void _handleNewResponse(Map<String, dynamic> event) {
+    final responseValue = event['response'];
+    final response = responseValue is Map
+        ? Map<String, dynamic>.from(responseValue)
+        : Map<String, dynamic>.from(event);
+    final eventRequestId = response['request_id'] ?? event['request_id'];
+    if (eventRequestId?.toString() != widget.request['id']?.toString()) {
+      return;
+    }
+
+    final responseId = response['id']?.toString().trim();
+    if (responseId == null ||
+        responseId.isEmpty ||
+        _responses.any((item) => item['id']?.toString() == responseId)) {
+      return;
+    }
+
+    final pharmacyValue = event['pharmacy'] ?? response['pharmacy'];
+    setState(() {
+      _responses.insert(0, {
+        ...response,
+        'request_id': eventRequestId,
+        if (pharmacyValue is Map)
+          'pharmacy': Map<String, dynamic>.from(pharmacyValue),
+      });
+    });
+  }
+
+  bool _hasAlternative(Map<String, dynamic> response) {
+    final alternative =
+        response['alternative_medicine'] ?? response['alternativeMedicine'];
+    return alternative is String && alternative.trim().isNotEmpty;
+  }
+
+  List<Map<String, dynamic>> get _visibleResponses => switch (_filter) {
+    _ResponseFilter.all => _responses,
+    _ResponseFilter.available =>
+      _responses.where((response) => response['status'] == true).toList(),
+    _ResponseFilter.alternatives =>
+      _responses.where(_hasAlternative).toList(),
+  };
+
+  String _dateLabel(BuildContext context, Object? rawDate) {
+    final date = DateTime.tryParse(rawDate?.toString() ?? '')?.toLocal();
+    if (date == null) {
+      return context.tr('todayOrderDate');
+    }
+    return MaterialLocalizations.of(context).formatMediumDate(date);
+  }
+
+  String _displayValue(BuildContext context, Object? value) {
+    final text = value?.toString().trim();
+    return text?.isNotEmpty == true ? text! : context.tr('notProvided');
+  }
+
+  Future<void> _launchContact(Uri uri) async {
+    final launched = await launchUrl(uri);
+    if (!launched && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.tr('externalActionFailed'))),
+      );
+    }
+  }
+
+  Widget _requestSummary(BuildContext context) {
+    final requestName = _displayValue(context, widget.request['name']);
+    final requestStatus = widget.request['status']?.toString().toLowerCase();
+    final isActive = requestStatus == null ||
+        requestStatus == 'pending' ||
+        requestStatus == 'active';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF00475D),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: const Color(0xFF50B99B),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              context.tr(isActive ? 'orderAwaiting' : 'orderCompleted'),
+              style: AppTextConstants.bodyStyle(
+                context,
+              ).copyWith(color: Colors.white, fontSize: 11),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  requestName,
+                  textAlign: TextAlign.end,
+                  style: AppTextConstants.subheadingStyle(
+                    context,
+                  ).copyWith(color: Colors.white, fontSize: 16),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  _dateLabel(context, widget.request['created_at']),
+                  style: AppTextConstants.bodyStyle(
+                    context,
+                  ).copyWith(color: Colors.white70, fontSize: 11),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          const Icon(Icons.medication_outlined, color: Colors.white, size: 22),
+        ],
+      ),
+    );
+  }
+
+  Widget _filterChip(
+    BuildContext context, {
+    required _ResponseFilter filter,
+    required String label,
+    required int count,
+  }) {
+    final selected = _filter == filter;
+    return ChoiceChip(
+      label: Text('$label ($count)'),
+      selected: selected,
+      onSelected: (_) => setState(() => _filter = filter),
+      labelStyle: AppTextConstants.bodyStyle(context).copyWith(
+        color: selected ? Colors.white : AppColors.grey,
+        fontSize: 11,
+      ),
+      selectedColor: AppColors.primary,
+      backgroundColor: Colors.white,
+      side: BorderSide(color: selected ? AppColors.primary : AppColors.stroke),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      showCheckmark: false,
+      visualDensity: VisualDensity.compact,
+    );
+  }
+
+  Widget _responseCard(
+    BuildContext context,
+    Map<String, dynamic> response,
+  ) {
+    final pharmacy = response['pharmacy'] is Map
+        ? Map<String, dynamic>.from(response['pharmacy'] as Map)
+        : <String, dynamic>{};
+    final isAvailable = response['status'] == true;
+    final alternative =
+        response['alternative_medicine'] ?? response['alternativeMedicine'];
+    final phone = pharmacy['phone']?.toString().trim();
+    final address = pharmacy['address']?.toString().trim();
+    final latitude = pharmacy['latitude'];
+    final longitude = pharmacy['longitude'];
+    final hasLocation = (latitude is num && longitude is num) ||
+        (address?.isNotEmpty == true);
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.stroke.withValues(alpha: 0.6)),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primary.withValues(alpha: 0.04),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 9,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: isAvailable
+                      ? const Color(0xFFD0F8EC)
+                      : const Color(0xFFFFEEEE),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Text(
+                  context.tr(
+                    isAvailable
+                        ? 'responseStatusAvailable'
+                        : 'responseStatusUnavailable',
+                  ),
+                  style: AppTextConstants.bodyStyle(context).copyWith(
+                    color: isAvailable
+                        ? const Color(0xFF007A61)
+                        : Colors.red.shade700,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _displayValue(context, pharmacy['name']),
+                  textAlign: TextAlign.end,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextConstants.subheadingStyle(
+                    context,
+                  ).copyWith(color: AppColors.primary, fontSize: 16),
+                ),
+              ),
+              const SizedBox(width: 8),
+              CircleAvatar(
+                radius: 21,
+                backgroundColor: AppColors.background,
+                child: Icon(
+                  Icons.local_pharmacy_outlined,
+                  color: AppColors.primary,
+                ),
+              ),
+            ],
+          ),
+          if (address?.isNotEmpty == true) ...[
+            const SizedBox(height: 4),
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: Text(
+                address!,
+                style: AppTextConstants.bodyStyle(
+                  context,
+                ).copyWith(color: AppColors.grey, fontSize: 11),
+              ),
+            ),
+          ],
+          const Divider(height: 20),
+          _responseDetailRow(
+            context,
+            label: context.tr('responseAmount'),
+            value: _displayValue(context, response['amount']),
+            suffix: context.tr('numberOfPacks'),
+          ),
+          const Divider(height: 18),
+          _responseDetailRow(
+            context,
+            label: context.tr('responsePrice'),
+            value: _displayValue(context, response['price']),
+            suffix: 'ج.م',
+          ),
+          if (alternative is String && alternative.trim().isNotEmpty) ...[
+            const Divider(height: 18),
+            _responseDetailRow(
+              context,
+              label: context.tr('responseAlternative'),
+              value: alternative,
+            ),
+          ],
+          if (response['notes'] != null) ...[
+            const Divider(height: 18),
+            Text(
+              '${context.tr('responseNotes')}: ${response['notes']}',
+              textAlign: TextAlign.end,
+              style: AppTextConstants.bodyStyle(
+                context,
+              ).copyWith(color: AppColors.primary, fontSize: 12),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: hasLocation
+                      ? () {
+                          final query = latitude is num && longitude is num
+                              ? '${latitude.toString()},${longitude.toString()}'
+                              : address!;
+                          unawaited(
+                            _launchContact(
+                              Uri.https('www.google.com', '/maps/search/', {
+                                'api': '1',
+                                'query': query,
+                              }),
+                            ),
+                          );
+                        }
+                      : null,
+                  icon: const Icon(Icons.map_outlined, size: 17),
+                  label: Text(context.tr('showLocation')),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.primary,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: phone?.isNotEmpty == true
+                      ? () => unawaited(
+                          _launchContact(Uri(scheme: 'tel', path: phone)),
+                        )
+                      : null,
+                  icon: const Icon(Icons.call_outlined, size: 17),
+                  label: Text(context.tr('callPharmacy')),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.primary,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _responseDetailRow(
+    BuildContext context, {
+    required String label,
+    required String value,
+    String? suffix,
+  }) {
+    return Row(
+      children: [
+        Text(
+          value,
+          style: AppTextConstants.subheadingStyle(
+            context,
+          ).copyWith(color: AppColors.primary, fontSize: 14),
+        ),
+        if (suffix != null) ...[
+          const SizedBox(width: 4),
+          Text(
+            suffix,
+            style: AppTextConstants.bodyStyle(
+              context,
+            ).copyWith(color: AppColors.grey, fontSize: 11),
+          ),
+        ],
+        const Spacer(),
+        Text(
+          label,
+          style: AppTextConstants.bodyStyle(
+            context,
+          ).copyWith(color: AppColors.primary, fontSize: 12),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final availableCount = _responses
+        .where((response) => response['status'] == true)
+        .length;
+    final alternativeCount = _responses.where(_hasAlternative).length;
+    final visibleResponses = _visibleResponses;
+
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.arrow_back),
+                    color: AppColors.primary,
+                    tooltip: context.tr('back'),
+                  ),
+                  const Spacer(),
+                  Text(
+                    context.tr('requestDetailsTitle'),
+                    style: AppTextConstants.headingStyle(
+                      context,
+                    ).copyWith(color: AppColors.primary, fontSize: 22),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              _requestSummary(context),
+              const SizedBox(height: 22),
+              Text(
+                context.tr(
+                  'pharmacyRepliesCount',
+                  namedArgs: {'count': '${_responses.length}'},
+                ),
+                textAlign: TextAlign.end,
+                style: AppTextConstants.subheadingStyle(
+                  context,
+                ).copyWith(color: AppColors.primary, fontSize: 17),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 7,
+                children: [
+                  _filterChip(
+                    context,
+                    filter: _ResponseFilter.all,
+                    label: context.tr('allResponses'),
+                    count: _responses.length,
+                  ),
+                  _filterChip(
+                    context,
+                    filter: _ResponseFilter.available,
+                    label: context.tr('availableResponses'),
+                    count: availableCount,
+                  ),
+                  _filterChip(
+                    context,
+                    filter: _ResponseFilter.alternatives,
+                    label: context.tr('alternativeResponses'),
+                    count: alternativeCount,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (visibleResponses.isEmpty)
+                Container(
+                  margin: const EdgeInsets.only(top: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 36,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppColors.primary.withValues(alpha: 0.04),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 68,
+                        height: 68,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFD0F8EC),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.hourglass_empty,
+                          color: Color(0xFF007A61),
+                          size: 30,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        context.tr('waitingForPharmacyResponses'),
+                        style: AppTextConstants.subheadingStyle(
+                          context,
+                        ).copyWith(color: AppColors.primary, fontSize: 16),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        context.tr('waitingForPharmacyResponsesDescription'),
+                        textAlign: TextAlign.center,
+                        style: AppTextConstants.bodyStyle(
+                          context,
+                        ).copyWith(color: AppColors.grey, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                for (final response in visibleResponses) ...[
+                  _responseCard(context, response),
+                  const SizedBox(height: 10),
+                ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+enum _ResponseFilter { all, available, alternatives }

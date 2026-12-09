@@ -122,7 +122,7 @@ class _PharmacyRequestsWidgetState extends State<PharmacyRequestsWidget> {
                   Expanded(
                     child: Text(
                       '${context.tr('recentRequests')} (${context.tr('newRequestsCount', namedArgs: {'count': '$newCount'})})',
-                      textAlign: TextAlign.end,
+                      textAlign: TextAlign.start,
                       style: AppTextConstants.subheadingStyle(
                         context,
                       ).copyWith(color: AppColors.primary, fontSize: 19),

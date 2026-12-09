@@ -33,6 +33,8 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
   late final PharmacyViewModel _pharmacyViewModel;
   late final bool _ownsViewModel;
   late final AuthSessionStorage _sessionStorage;
+  late Future<PharmacyProfileResult> _profileFuture;
+  bool _isRetryingSocket = false;
 
   Widget _topBar() {
     return Container(
@@ -77,108 +79,151 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
     );
   }
 
-  Widget _welcomeCard() {
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 18),
-      padding: const EdgeInsets.symmetric(horizontal: 19, vertical: 18),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [AppColors.primary, const Color(0xFF006273)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+  Widget _connectionBadge() {
+    return ValueListenableBuilder<bool>(
+      valueListenable: SocketService.instance.connectionStatus,
+      builder: (context, isConnected, _) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: isConnected
+              ? const Color(0xFF289C7F)
+              : Colors.red.shade700.withValues(alpha: 0.85),
+          borderRadius: BorderRadius.circular(20),
         ),
-        borderRadius: BorderRadius.circular(18),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.primary.withValues(alpha: 0.18),
-            blurRadius: 12,
-            offset: const Offset(0, 5),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF289C7F),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            context.tr('receivingRequests'),
-                            style: AppTextConstants.bodyStyle(
-                              context,
-                            ).copyWith(color: Colors.white, fontSize: 12),
-                          ),
-                          const SizedBox(width: 6),
-                          const Icon(
-                            Icons.circle,
-                            size: 8,
-                            color: Color(0xFF83E4C6),
-                          ),
-                        ],
-                      ),
-                    ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                context.tr(
+                  isConnected ? 'receivingRequests' : 'socketDisconnected',
+                ),
+                style: AppTextConstants.bodyStyle(
+                  context,
+                ).copyWith(color: Colors.white, fontSize: 12),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                Icons.circle,
+                size: 8,
+                color: isConnected
+                    ? const Color(0xFF83E4C6)
+                    : Colors.white,
+              ),
+              if (!isConnected) ...[
+                const SizedBox(width: 4),
+                TextButton.icon(
+                  onPressed: _isRetryingSocket ? null : _initializeSocket,
+                  icon: _isRetryingSocket
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh, size: 16),
+                  label: Text(context.tr('retry')),
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
                   ),
                 ),
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _welcomeCard() {
+    return FutureBuilder<PharmacyProfileResult>(
+      future: _profileFuture,
+      builder: (context, snapshot) {
+        final profile = snapshot.data?.profile;
+        final pharmacyName = profile?.name.trim();
+        final pharmacyAddress = profile?.address.trim();
+        return Container(
+          margin: const EdgeInsets.symmetric(horizontal: 18),
+          padding: const EdgeInsets.symmetric(horizontal: 19, vertical: 18),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [AppColors.primary, const Color(0xFF006273)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(18),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.primary.withValues(alpha: 0.18),
+                blurRadius: 12,
+                offset: const Offset(0, 5),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.waving_hand, color: Color(0xFFFFC44D)),
-                    const SizedBox(width: 7),
+                    _connectionBadge(),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.waving_hand,
+                          color: Color(0xFFFFC44D),
+                        ),
+                        const SizedBox(width: 7),
+                        Text(
+                          context.tr('pharmacyGreeting'),
+                          style: AppTextConstants.subheadingStyle(
+                            context,
+                          ).copyWith(color: Colors.white, fontSize: 20),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
                     Text(
-                      context.tr('pharmacyGreeting'),
+                      pharmacyName?.isNotEmpty == true
+                          ? pharmacyName!
+                          : context.tr('notProvided'),
+                      textAlign: TextAlign.start,
                       style: AppTextConstants.subheadingStyle(
                         context,
-                      ).copyWith(color: Colors.white, fontSize: 20),
+                      ).copyWith(color: Colors.white, fontSize: 17),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.location_on_outlined,
+                          color: AppColors.accent,
+                          size: 19,
+                        ),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            pharmacyAddress?.isNotEmpty == true
+                                ? pharmacyAddress!
+                                : context.tr('notProvided'),
+                            style: AppTextConstants.bodyStyle(
+                              context,
+                            ).copyWith(color: AppColors.accent, fontSize: 13),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  context.tr('pharmacyName'),
-                  textAlign: TextAlign.end,
-                  style: AppTextConstants.subheadingStyle(
-                    context,
-                  ).copyWith(color: Colors.white, fontSize: 17),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    Icon(
-                      Icons.location_on_outlined,
-                      color: AppColors.accent,
-                      size: 19,
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      context.tr('notProvided'),
-                      style: AppTextConstants.bodyStyle(
-                        context,
-                      ).copyWith(color: AppColors.accent, fontSize: 13),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -190,13 +235,12 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
           Expanded(
             child: Text(
               title,
-              textAlign: TextAlign.end,
+              textAlign: TextAlign.start,
               style: AppTextConstants.subheadingStyle(
                 context,
               ).copyWith(color: AppColors.primary, fontSize: 19),
             ),
           ),
-          ?trailing,
         ],
       ),
     );
@@ -337,10 +381,17 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
     _ownsViewModel = widget.viewModel == null;
     _pharmacyViewModel = widget.viewModel ?? PharmacyViewModel();
     _sessionStorage = SecureAuthSessionStorage();
-    _initializeSocket();
+    _profileFuture = _pharmacyViewModel.getProfile();
+    if (widget.requestStream == null) {
+      _initializeSocket();
+    }
   }
 
   Future<void> _initializeSocket() async {
+    if (_isRetryingSocket) {
+      return;
+    }
+    setState(() => _isRetryingSocket = true);
     try {
       final accessToken = await _sessionStorage.readAccessToken();
 
@@ -389,6 +440,11 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
       });
     } catch (error) {
       debugPrint('Socket initialization error: $error');
+    } finally {
+      _isRetryingSocket = false;
+      if (mounted) {
+        setState(() {});
+      }
     }
   }
 

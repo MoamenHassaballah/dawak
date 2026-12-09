@@ -1,10 +1,16 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:dawak/network/base_api.dart';
+import 'package:dawak/storage/auth_session_storage.dart';
+import 'package:dawak/viewmodels/pharmacy_viewmodel.dart';
 import 'package:dawak/views/pharmacy/pharmacy_main_requests_page.dart';
 import 'package:dawak/views/pharmacy/pharmacy_requests_widget.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -23,6 +29,31 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    final viewModel = PharmacyViewModel(
+      api: BaseApi(
+        client: MockClient((request) async {
+          expect(request.method, 'GET');
+          expect(request.url.path, '/pharmacy/profile');
+          expect(request.headers['Authorization'], 'Bearer access-token');
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'id': 'pharmacy-id',
+                'name': 'Test Pharmacy',
+                'email': 'pharmacy@example.com',
+                'phone': '01234567890',
+                'address': '123 Market Street',
+                'status': 'active',
+              },
+            }),
+            200,
+          );
+        }),
+      ),
+      sessionStorage: _MemoryAuthSessionStorage(),
+    );
+    addTearDown(viewModel.dispose);
 
     await tester.pumpWidget(
       EasyLocalization(
@@ -36,7 +67,10 @@ void main() {
             supportedLocales: context.supportedLocales,
             localizationsDelegates: context.localizationDelegates,
             home: Scaffold(
-              body: PharmacyMainRequestsPage(requestStream: requests.stream),
+              body: PharmacyMainRequestsPage(
+                requestStream: requests.stream,
+                viewModel: viewModel,
+              ),
             ),
           ),
         ),
@@ -45,6 +79,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('أحدث الطلبات (0 جديدة)'), findsOneWidget);
+    expect(find.text('Test Pharmacy'), findsOneWidget);
+    expect(find.text('123 Market Street'), findsOneWidget);
+    expect(find.text('غير متصل'), findsOneWidget);
+    expect(find.text('إعادة المحاولة'), findsOneWidget);
     expect(find.text('قيد الرد'), findsNothing);
     expect(find.byType(AlertDialog), findsNothing);
 
@@ -86,4 +124,37 @@ void main() {
     expect(find.byType(TextField), findsNothing);
     expect(tester.takeException(), isNull);
   });
+}
+
+class _MemoryAuthSessionStorage implements AuthSessionStorage {
+  @override
+  Future<String?> readAccessToken() async => 'access-token';
+
+  @override
+  Future<String?> readRefreshToken() async => null;
+
+  @override
+  Future<String?> readUserId() async => 'pharmacy-id';
+
+  @override
+  Future<String?> readUserType() async => 'pharmacy';
+
+  @override
+  Future<String?> readFirstName() async => null;
+
+  @override
+  Future<String?> readAccountStatus() async => null;
+
+  @override
+  Future<void> clearSession() async {}
+
+  @override
+  Future<void> saveSession({
+    required String accessToken,
+    required String? refreshToken,
+    required String userId,
+    required String userType,
+    required String? firstName,
+    required String? accountStatus,
+  }) async {}
 }
