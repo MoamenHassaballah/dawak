@@ -35,9 +35,10 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
     _responses = widget.responses
         .map((response) => Map<String, dynamic>.from(response))
         .toList();
-    _responseSubscription = (widget.responseStream ??
-            SocketService.instance.newResponses)
-        .listen(_handleNewResponse);
+    _responseSubscription =
+        (widget.responseStream ?? SocketService.instance.newResponses).listen(
+          _handleNewResponse,
+        );
   }
 
   @override
@@ -84,8 +85,7 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
     _ResponseFilter.all => _responses,
     _ResponseFilter.available =>
       _responses.where((response) => response['status'] == true).toList(),
-    _ResponseFilter.alternatives =>
-      _responses.where(_hasAlternative).toList(),
+    _ResponseFilter.alternatives => _responses.where(_hasAlternative).toList(),
   };
 
   String _dateLabel(BuildContext context, Object? rawDate) {
@@ -113,7 +113,8 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
   Widget _requestSummary(BuildContext context) {
     final requestName = _displayValue(context, widget.request['name']);
     final requestStatus = widget.request['status']?.toString().toLowerCase();
-    final isActive = requestStatus == null ||
+    final isActive =
+        requestStatus == null ||
         requestStatus == 'pending' ||
         requestStatus == 'active';
 
@@ -141,11 +142,11 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
           const SizedBox(width: 12),
           Expanded(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   requestName,
-                  textAlign: TextAlign.end,
+                  textAlign: TextAlign.start,
                   style: AppTextConstants.subheadingStyle(
                     context,
                   ).copyWith(color: Colors.white, fontSize: 16),
@@ -178,10 +179,9 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
       label: Text('$label ($count)'),
       selected: selected,
       onSelected: (_) => setState(() => _filter = filter),
-      labelStyle: AppTextConstants.bodyStyle(context).copyWith(
-        color: selected ? Colors.white : AppColors.grey,
-        fontSize: 11,
-      ),
+      labelStyle: AppTextConstants.bodyStyle(
+        context,
+      ).copyWith(color: selected ? Colors.white : AppColors.grey, fontSize: 11),
       selectedColor: AppColors.primary,
       backgroundColor: Colors.white,
       side: BorderSide(color: selected ? AppColors.primary : AppColors.stroke),
@@ -191,10 +191,7 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
     );
   }
 
-  Widget _responseCard(
-    BuildContext context,
-    Map<String, dynamic> response,
-  ) {
+  Widget _responseCard(BuildContext context, Map<String, dynamic> response) {
     final pharmacy = response['pharmacy'] is Map
         ? Map<String, dynamic>.from(response['pharmacy'] as Map)
         : <String, dynamic>{};
@@ -202,11 +199,16 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
     final alternative =
         response['alternative_medicine'] ?? response['alternativeMedicine'];
     final phone = pharmacy['phone']?.toString().trim();
+    final image = pharmacy['image']?.toString().trim();
     final address = pharmacy['address']?.toString().trim();
     final latitude = pharmacy['latitude'];
     final longitude = pharmacy['longitude'];
-    final hasLocation = (latitude is num && longitude is num) ||
-        (address?.isNotEmpty == true);
+    final hasLocation =
+        (latitude is num && longitude is num) || (address?.isNotEmpty == true);
+    final pharmacyIcon = Icon(
+      Icons.local_pharmacy_outlined,
+      color: AppColors.primary,
+    );
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -228,10 +230,7 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
           Row(
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 9,
-                  vertical: 5,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                 decoration: BoxDecoration(
                   color: isAvailable
                       ? const Color(0xFFD0F8EC)
@@ -256,7 +255,7 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
               Expanded(
                 child: Text(
                   _displayValue(context, pharmacy['name']),
-                  textAlign: TextAlign.end,
+                  textAlign: TextAlign.start,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppTextConstants.subheadingStyle(
@@ -268,17 +267,24 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
               CircleAvatar(
                 radius: 21,
                 backgroundColor: AppColors.background,
-                child: Icon(
-                  Icons.local_pharmacy_outlined,
-                  color: AppColors.primary,
-                ),
+                child: image != null && image.isNotEmpty
+                    ? ClipOval(
+                        child: Image.network(
+                          image,
+                          width: 42,
+                          height: 42,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => pharmacyIcon,
+                        ),
+                      )
+                    : pharmacyIcon,
               ),
             ],
           ),
           if (address?.isNotEmpty == true) ...[
             const SizedBox(height: 4),
             Align(
-              alignment: AlignmentDirectional.centerEnd,
+              alignment: AlignmentDirectional.centerStart,
               child: Text(
                 address!,
                 style: AppTextConstants.bodyStyle(
@@ -313,7 +319,7 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
             const Divider(height: 18),
             Text(
               '${context.tr('responseNotes')}: ${response['notes']}',
-              textAlign: TextAlign.end,
+              textAlign: TextAlign.start,
               style: AppTextConstants.bodyStyle(
                 context,
               ).copyWith(color: AppColors.primary, fontSize: 12),
@@ -432,7 +438,6 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
                     color: AppColors.primary,
                     tooltip: context.tr('back'),
                   ),
-                  const Spacer(),
                   Text(
                     context.tr('requestDetailsTitle'),
                     style: AppTextConstants.headingStyle(
@@ -449,14 +454,14 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
                   'pharmacyRepliesCount',
                   namedArgs: {'count': '${_responses.length}'},
                 ),
-                textAlign: TextAlign.end,
+                textAlign: TextAlign.start,
                 style: AppTextConstants.subheadingStyle(
                   context,
                 ).copyWith(color: AppColors.primary, fontSize: 17),
               ),
               const SizedBox(height: 10),
               Wrap(
-                alignment: WrapAlignment.end,
+                alignment: WrapAlignment.start,
                 spacing: 7,
                 children: [
                   _filterChip(

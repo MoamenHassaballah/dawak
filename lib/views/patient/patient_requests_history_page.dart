@@ -301,45 +301,52 @@ class _PatientRequestsHistoryPageState
                       ).copyWith(color: AppColors.grey),
                     ),
                   )
-                : ListView.builder(
-                    controller: _scrollController,
-                    itemCount:
-                        _requests.length +
-                        (_isLoadingMore || _loadMoreFailure != null ? 1 : 0),
-                    itemBuilder: (context, index) {
-                      if (index >= _requests.length) {
-                        if (_loadMoreFailure != null) {
-                          return SizedBox(
-                            height: 110,
-                            child: _errorState(
-                              context,
-                              _loadMoreFailure,
-                              onRetry: () => _loadPage(reset: false),
-                            ),
+                : RefreshIndicator(
+                    onRefresh: () => _loadPage(reset: true),
+                    child: ListView.builder(
+                      controller: _scrollController,
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      itemCount:
+                          _requests.length +
+                          (_isLoadingMore || _loadMoreFailure != null ? 1 : 0),
+                      itemBuilder: (context, index) {
+                        if (index >= _requests.length) {
+                          if (_loadMoreFailure != null) {
+                            return SizedBox(
+                              height: 110,
+                              child: _errorState(
+                                context,
+                                _loadMoreFailure,
+                                onRetry: () => _loadPage(reset: false),
+                              ),
+                            );
+                          }
+                          return const Padding(
+                            padding: EdgeInsets.all(16),
+                            child: Center(child: CircularProgressIndicator()),
                           );
                         }
-                        return const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Center(child: CircularProgressIndicator()),
-                        );
-                      }
 
-                      final request = _requests[index];
-                      return PatientRequestWidget(
-                        key: ValueKey('history-request-${request['id']}'),
-                        name: request['name']?.toString() ?? '',
-                        date: _dateLabel(context, request['created_at']),
-                        acceptedCount: _responseCount(request, available: true),
-                        rejectedCount: _responseCount(
-                          request,
-                          available: false,
-                        ),
-                        isActive: request['status'] == 'pending',
-                        translateName: false,
-                        translateDate: false,
-                        onTap: () => _openRequestDetails(request),
-                      );
-                    },
+                        final request = _requests[index];
+                        return PatientRequestWidget(
+                          key: ValueKey('history-request-${request['id']}'),
+                          name: request['name']?.toString() ?? '',
+                          date: _dateLabel(context, request['created_at']),
+                          acceptedCount: _responseCount(
+                            request,
+                            available: true,
+                          ),
+                          rejectedCount: _responseCount(
+                            request,
+                            available: false,
+                          ),
+                          isActive: request['status'] == 'pending',
+                          translateName: false,
+                          translateDate: false,
+                          onTap: () => _openRequestDetails(request),
+                        );
+                      },
+                    ),
                   ),
           ),
         ],

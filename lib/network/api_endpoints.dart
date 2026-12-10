@@ -1,6 +1,6 @@
 class ApiEndpoints {
   static final baseUrl =
-      "http://localhost:3001/"; //"https://dawak-backend.vercel.app/"; //"http://localhost:3001/";
+      "https://dawak-backend.vercel.app/"; //"http://localhost:3001/";
   static final patientSignup = "/auth/patient/signup";
   static final pharmacySignup = "/auth/pharmacy/signup";
   static final login = "/auth/login";
@@ -14,4 +14,5 @@ class ApiEndpoints {
   static final pharmacyProfilePassword = "/pharmacy/profile/password";
   static final pharmacies = "/data-lists/pharmacies";
   static final patientRequests = "/data-lists/requests";
+  static final pharmacyRequests = "/data-lists/pharmacy-requests";
 }

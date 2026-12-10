@@ -15,6 +15,7 @@ class PharmacyRequest {
     this.isCompleted = false,
     this.isAvailable = false,
     this.isResponding = false,
+    this.hasResponded = false,
     this.medicineName,
     this.imageUrl,
   });
@@ -29,8 +30,40 @@ class PharmacyRequest {
   final bool isCompleted;
   final bool isAvailable;
   final bool isResponding;
+  final bool? hasResponded;
   final String? medicineName;
   final String? imageUrl;
+
+  factory PharmacyRequest.fromResponse(Map<String, dynamic> request) {
+    final createdAt = DateTime.tryParse(
+      request['created_at']?.toString() ?? '',
+    );
+    final receivedMinutesAgo = createdAt == null
+        ? 0
+        : DateTime.now().difference(createdAt).inMinutes.clamp(0, 999999);
+    final medicineName = request['name']?.toString().trim();
+    final imageUrl = request['image']?.toString().trim();
+    final status = request['status']?.toString().trim();
+
+    debugPrint("ph req data: ${request.toString()}");
+
+    return PharmacyRequest(
+      id: request['id'].toString(),
+      medicineNameKey: '',
+      detailsKey: '',
+      receivedMinutesAgo: receivedMinutesAgo,
+      responseMinutesRemaining: 0,
+      availablePharmacies: 0,
+      isNew: status == 'pending' && request['has_responded'] != true,
+      hasResponded: request['has_responded'] is bool
+          ? request['has_responded'] as bool
+          : null,
+      medicineName: medicineName?.isEmpty == true ? null : medicineName,
+      imageUrl: imageUrl?.isEmpty == true ? null : imageUrl,
+    );
+  }
+
+  bool get canRespond => hasResponded == false;
 }
 
 class PharmacyRequestResponse {
@@ -61,12 +94,14 @@ class PharmacyRequestsWidget extends StatefulWidget {
     this.requestStream,
     this.onSubmitResponse,
     this.onMarkUnavailable,
+    this.showHeader = true,
   });
 
   final List<PharmacyRequest> initialRequests;
   final Stream<List<PharmacyRequest>>? requestStream;
   final PharmacyResponseHandler? onSubmitResponse;
   final ValueChanged<PharmacyRequest>? onMarkUnavailable;
+  final bool showHeader;
 
   @override
   State<PharmacyRequestsWidget> createState() => _PharmacyRequestsWidgetState();
@@ -110,31 +145,34 @@ class _PharmacyRequestsWidgetState extends State<PharmacyRequestsWidget> {
             )
             .toList();
         final newCount = requests
-            .where((request) => !request.isCompleted)
+            .where(
+              (request) => !request.isCompleted && request.hasResponded != true,
+            )
             .length;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(28, 22, 28, 12),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${context.tr('recentRequests')} (${context.tr('newRequestsCount', namedArgs: {'count': '$newCount'})})',
-                      textAlign: TextAlign.start,
-                      style: AppTextConstants.subheadingStyle(
-                        context,
-                      ).copyWith(color: AppColors.primary, fontSize: 19),
+            if (widget.showHeader)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(28, 22, 28, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${context.tr('recentRequests')} (${context.tr('newRequestsCount', namedArgs: {'count': '$newCount'})})',
+                        textAlign: TextAlign.start,
+                        style: AppTextConstants.subheadingStyle(
+                          context,
+                        ).copyWith(color: AppColors.primary, fontSize: 19),
+                      ),
                     ),
-                  ),
-                  if (newCount > 0) ...[
-                    const SizedBox(width: 8),
-                    Icon(Icons.circle, color: Colors.red.shade700, size: 12),
+                    if (newCount > 0) ...[
+                      const SizedBox(width: 8),
+                      Icon(Icons.circle, color: Colors.red.shade700, size: 12),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
             for (final request in requests)
               Padding(
                 key: ValueKey(request.id),
@@ -208,6 +246,8 @@ class _RequestStatusRow extends StatelessWidget {
                 ? 'requestStatusExpired'
                 : request.isResponding
                 ? 'requestStatusInProgress'
+                : request.hasResponded == true
+                ? 'requestStatusResponded'
                 : 'requestStatusActive',
           ),
           color: statusColor,
@@ -287,7 +327,9 @@ class _RequestTitle extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          request.medicineName == null
+          request.medicineName == null && request.medicineNameKey.isEmpty
+              ? context.tr('notProvided')
+              : request.medicineName == null
               ? context.tr(request.medicineNameKey)
               : request.medicineName!.isEmpty
               ? context.tr('notProvided')
@@ -311,7 +353,8 @@ class _RequestTitle extends StatelessWidget {
             Icon(Icons.access_time, size: 16, color: AppColors.grey),
           ],
         ),
-        if (showRequestMetadata && request.medicineName != null) ...[
+        if (showRequestMetadata &&
+            (request.medicineName != null || request.imageUrl != null)) ...[
           const SizedBox(height: 8),
           Text(
             '${context.tr('requestId')}: ${request.id}',
@@ -320,16 +363,16 @@ class _RequestTitle extends StatelessWidget {
               context,
             ).copyWith(color: AppColors.grey, fontSize: 12),
           ),
-          if (request.imageUrl != null) ...[
-            const SizedBox(height: 12),
-            Image.network(
-              request.imageUrl!,
-              height: 140,
-              fit: BoxFit.contain,
-              errorBuilder: (context, error, stackTrace) =>
-                  const Icon(Icons.broken_image_outlined, size: 48),
-            ),
-          ],
+        ],
+        if (request.imageUrl != null) ...[
+          const SizedBox(height: 12),
+          Image.network(
+            request.imageUrl!,
+            height: 140,
+            fit: BoxFit.contain,
+            errorBuilder: (context, error, stackTrace) =>
+                const Icon(Icons.broken_image_outlined, size: 48),
+          ),
         ],
       ],
     );
@@ -503,6 +546,32 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
   }
 
   Widget _actions() {
+    if (!widget.request.canRespond) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+        decoration: BoxDecoration(
+          color: const Color(0xFFEAF8F4),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.check_circle_outline, color: AppColors.accent2),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                context.tr('requestAlreadyResponded'),
+                textAlign: TextAlign.center,
+                style: AppTextConstants.bodyStyle(
+                  context,
+                ).copyWith(color: AppColors.primary, fontSize: 12),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Row(
       textDirection: .ltr,
       children: [
@@ -773,52 +842,77 @@ class _CompactRequestCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 14),
-          Row(
-            textDirection: .ltr,
-            children: [
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: onExpand,
-                  icon: const Icon(Icons.edit_note, size: 17),
-                  label: Text(
-                    context.tr('markAvailable'),
-                    textAlign: TextAlign.center,
+          if (!request.canRespond)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEAF8F4),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.check_circle_outline, color: AppColors.accent2),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      context.tr('requestAlreadyResponded'),
+                      textAlign: TextAlign.center,
+                      style: AppTextConstants.bodyStyle(
+                        context,
+                      ).copyWith(color: AppColors.primary, fontSize: 12),
+                    ),
                   ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF00765F),
-                    foregroundColor: Colors.white,
-                    minimumSize: const Size.fromHeight(42),
-                    padding: const EdgeInsets.symmetric(horizontal: 5),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
+                ],
+              ),
+            )
+          else
+            Row(
+              textDirection: .ltr,
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: onExpand,
+                    icon: const Icon(Icons.edit_note, size: 17),
+                    label: Text(
+                      context.tr('markAvailable'),
+                      textAlign: TextAlign.center,
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF00765F),
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size.fromHeight(42),
+                      padding: const EdgeInsets.symmetric(horizontal: 5),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 9),
-              Expanded(
-                child: OutlinedButton.icon(
-                  key: ValueKey('unavailable-request-${request.id}'),
-                  onPressed: () => onUnavailable?.call(request),
-                  icon: const Icon(Icons.close, size: 17),
-                  label: Text(
-                    context.tr('notAvailable'),
-                    textAlign: TextAlign.center,
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.grey,
-                    backgroundColor: const Color(0xFFF0F1FF),
-                    side: BorderSide.none,
-                    minimumSize: const Size.fromHeight(42),
-                    padding: const EdgeInsets.symmetric(horizontal: 5),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    key: ValueKey('unavailable-request-${request.id}'),
+                    onPressed: () => onUnavailable?.call(request),
+                    icon: const Icon(Icons.close, size: 17),
+                    label: Text(
+                      context.tr('notAvailable'),
+                      textAlign: TextAlign.center,
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.grey,
+                      backgroundColor: const Color(0xFFF0F1FF),
+                      side: BorderSide.none,
+                      minimumSize: const Size.fromHeight(42),
+                      padding: const EdgeInsets.symmetric(horizontal: 5),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
         ],
       ),
     );

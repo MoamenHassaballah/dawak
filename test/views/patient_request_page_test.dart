@@ -30,6 +30,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     var createRequestCount = 0;
+    var todayRequestLoadCount = 0;
     final responses = StreamController<Map<String, dynamic>>();
     addTearDown(responses.close);
     final viewModel = PatientViewModel(
@@ -112,6 +113,7 @@ void main() {
             'page': '1',
             'limit': '20',
           });
+          todayRequestLoadCount++;
           return http.Response(
             jsonEncode({
               'success': true,
@@ -164,6 +166,10 @@ void main() {
     expect(find.byType(PatientRequestWidget), findsNothing);
     expect(find.text('No recent requests yet.'), findsOneWidget);
 
+    await tester.drag(find.byType(SingleChildScrollView), const Offset(0, 300));
+    await tester.pumpAndSettle();
+    expect(todayRequestLoadCount, 2);
+
     await tester.tap(find.text('New prescription'));
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsOneWidget);
@@ -175,6 +181,14 @@ void main() {
       ),
       findsNWidgets(2),
     );
+    tester.view.viewInsets = const FakeViewPadding(bottom: 350);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(find.byType(TextFormField)).bottom,
+      lessThanOrEqualTo(650),
+    );
+    tester.view.viewInsets = const FakeViewPadding(bottom: 0);
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField), 'Panadol');
     await tester.tap(find.text('Create request'));
     await tester.pumpAndSettle();

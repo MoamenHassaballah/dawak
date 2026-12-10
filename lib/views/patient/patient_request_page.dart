@@ -299,7 +299,10 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
+    return RefreshIndicator(
+      onRefresh: _loadTodayRequests,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -489,7 +492,8 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
                 translateDate: false,
                 onTap: () => _openRequestDetails(request),
               ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -615,7 +619,10 @@ class _CreateRequestDialogState extends State<_CreateRequestDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOut,
+      margin: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       width: double.infinity,
       constraints: BoxConstraints(
         maxHeight: MediaQuery.sizeOf(context).height * 0.9,
@@ -627,6 +634,7 @@ class _CreateRequestDialogState extends State<_CreateRequestDialog> {
       child: SafeArea(
         top: false,
         child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
           child: Form(
             key: _formKey,

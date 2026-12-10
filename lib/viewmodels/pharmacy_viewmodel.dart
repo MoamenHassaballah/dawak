@@ -60,6 +60,41 @@ class PharmacyResponseResult {
   final String? message;
 }
 
+class PharmacyRequestsInsights {
+  const PharmacyRequestsInsights({
+    this.total = 0,
+    this.responded = 0,
+    this.waitingForReply = 0,
+  });
+
+  final int total;
+  final int responded;
+  final int waitingForReply;
+}
+
+class PharmacyRequestsPageResult {
+  const PharmacyRequestsPageResult.success({
+    required this.requests,
+    required this.page,
+    required this.hasNextPage,
+    required this.insights,
+  }) : failure = null;
+
+  const PharmacyRequestsPageResult.failure(this.failure)
+    : requests = const [],
+      page = 1,
+      hasNextPage = false,
+      insights = const PharmacyRequestsInsights();
+
+  final List<Map<String, dynamic>> requests;
+  final int page;
+  final bool hasNextPage;
+  final PharmacyRequestsInsights insights;
+  final PharmacyProfileFailure? failure;
+
+  bool get isSuccess => failure == null;
+}
+
 class PharmacyViewModel extends ChangeNotifier {
   PharmacyViewModel({
     BaseApi? api,
@@ -76,6 +111,95 @@ class PharmacyViewModel extends ChangeNotifier {
   bool _isLoading = false;
 
   bool get isLoading => _isLoading;
+
+  Future<PharmacyRequestsPageResult> getRequests({
+    required int page,
+    int limit = 10,
+  }) async {
+    try {
+      final accessToken = await _sessionStorage.readAccessToken();
+      if (accessToken?.trim().isNotEmpty != true) {
+        return const PharmacyRequestsPageResult.failure(
+          PharmacyProfileFailure.missingSession,
+        );
+      }
+
+      final endpoint = Uri(
+        path: ApiEndpoints.pharmacyRequests,
+        queryParameters: {'page': '$page', 'limit': '$limit'},
+      ).toString();
+      final response = await _api.get(
+        endpoint,
+        headers: {'Authorization': 'Bearer ${accessToken!.trim()}'},
+      );
+      if (!_isSuccessfulStatus(response.statusCode)) {
+        return PharmacyRequestsPageResult.failure(
+          _failureTypeForStatus(response.statusCode),
+        );
+      }
+
+      debugPrint("ph req list body: ${response.body}");
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic> || decoded['success'] != true) {
+        return const PharmacyRequestsPageResult.failure(
+          PharmacyProfileFailure.invalidResponse,
+        );
+      }
+      final requests = decoded['requests'];
+      final pagination = decoded['pagination'];
+      final insights = decoded['insights'];
+
+      if (requests is! List ||
+          pagination is! Map<String, dynamic> ||
+          pagination['page'] is! num ||
+          pagination['hasNextPage'] is! bool) {
+        return const PharmacyRequestsPageResult.failure(
+          PharmacyProfileFailure.invalidResponse,
+        );
+      }
+
+      final parsedRequests = <Map<String, dynamic>>[];
+      for (final request in requests) {
+        if (request is! Map || request['id'] == null) {
+          return const PharmacyRequestsPageResult.failure(
+            PharmacyProfileFailure.invalidResponse,
+          );
+        }
+        parsedRequests.add(Map<String, dynamic>.from(request));
+      }
+
+      return PharmacyRequestsPageResult.success(
+        requests: parsedRequests,
+        page: (pagination['page'] as num).toInt(),
+        hasNextPage: pagination['hasNextPage'] as bool,
+        insights: insights is Map<String, dynamic>
+            ? PharmacyRequestsInsights(
+                total: insights['total'] is num
+                    ? (insights['total'] as num).toInt()
+                    : 0,
+                responded: insights['responded'] is num
+                    ? (insights['responded'] as num).toInt()
+                    : 0,
+                waitingForReply: insights['waiting_for_reply'] is num
+                    ? (insights['waiting_for_reply'] as num).toInt()
+                    : 0,
+              )
+            : const PharmacyRequestsInsights(),
+      );
+    } on PlatformException {
+      return const PharmacyRequestsPageResult.failure(
+        PharmacyProfileFailure.storage,
+      );
+    } on http.ClientException {
+      return const PharmacyRequestsPageResult.failure(
+        PharmacyProfileFailure.connection,
+      );
+    } on FormatException {
+      return const PharmacyRequestsPageResult.failure(
+        PharmacyProfileFailure.invalidResponse,
+      );
+    }
+  }
 
   Future<PharmacyProfileResult> getProfile() async {
     if (_isLoading) {

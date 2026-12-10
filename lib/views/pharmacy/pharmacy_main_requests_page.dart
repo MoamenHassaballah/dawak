@@ -35,6 +35,8 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
   late final AuthSessionStorage _sessionStorage;
   late Future<PharmacyProfileResult> _profileFuture;
   bool _isRetryingSocket = false;
+  bool _isLoadingRequests = false;
+  PharmacyRequestsInsights _insights = const PharmacyRequestsInsights();
 
   Widget _topBar() {
     return Container(
@@ -106,9 +108,7 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
               Icon(
                 Icons.circle,
                 size: 8,
-                color: isConnected
-                    ? const Color(0xFF83E4C6)
-                    : Colors.white,
+                color: isConnected ? const Color(0xFF83E4C6) : Colors.white,
               ),
               if (!isConnected) ...[
                 const SizedBox(width: 4),
@@ -172,10 +172,7 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.start,
                       children: [
-                        const Icon(
-                          Icons.waving_hand,
-                          color: Color(0xFFFFC44D),
-                        ),
+                        const Icon(Icons.waving_hand, color: Color(0xFFFFC44D)),
                         const SizedBox(width: 7),
                         Text(
                           context.tr('pharmacyGreeting'),
@@ -254,42 +251,44 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
     Color backgroundColor = Colors.white,
   }) {
     return Expanded(
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 80),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-        decoration: BoxDecoration(
-          color: backgroundColor,
-          borderRadius: BorderRadius.circular(15),
-          border: Border.all(color: AppColors.stroke.withValues(alpha: 0.22)),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              label,
-              textAlign: TextAlign.center,
-              style: AppTextConstants.bodyStyle(
-                context,
-              ).copyWith(color: AppColors.grey, fontSize: 12),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              value,
-              style: AppTextConstants.headingStyle(
-                context,
-              ).copyWith(color: color, fontSize: 24),
-            ),
-            if (footnote != null) ...[
-              const SizedBox(height: 3),
+      child: SizedBox(
+        height: 136,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+          decoration: BoxDecoration(
+            color: backgroundColor,
+            borderRadius: BorderRadius.circular(15),
+            border: Border.all(color: AppColors.stroke.withValues(alpha: 0.22)),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
               Text(
-                footnote,
+                label,
                 textAlign: TextAlign.center,
                 style: AppTextConstants.bodyStyle(
                   context,
-                ).copyWith(color: color, fontSize: 11),
+                ).copyWith(color: AppColors.grey, fontSize: 12),
               ),
+              const SizedBox(height: 8),
+              Text(
+                value,
+                style: AppTextConstants.headingStyle(
+                  context,
+                ).copyWith(color: color, fontSize: 24),
+              ),
+              if (footnote != null) ...[
+                const SizedBox(height: 3),
+                Text(
+                  footnote,
+                  textAlign: TextAlign.center,
+                  style: AppTextConstants.bodyStyle(
+                    context,
+                  ).copyWith(color: color, fontSize: 11),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -302,21 +301,20 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
         children: [
           _statCard(
             label: context.tr('requestsReceived'),
-            value: '28',
+            value: '${_insights.total}',
             color: AppColors.primary,
-            footnote: '+14%',
           ),
           const SizedBox(width: 9),
           _statCard(
             label: context.tr('responsesSent'),
-            value: '22',
+            value: '${_insights.responded}',
             color: AppColors.accent2,
             footnote: context.tr('repliesCompletedToday'),
           ),
           const SizedBox(width: 9),
           _statCard(
             label: context.tr('awaitingResponse'),
-            value: '6',
+            value: '${_insights.waitingForReply}',
             color: Colors.red.shade700,
             footnote: context.tr('requiresResponse'),
             backgroundColor: const Color(0xFFF9EDED),
@@ -361,6 +359,32 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
     return true;
   }
 
+  Future<void> _loadRequests() async {
+    if (_isLoadingRequests) {
+      return;
+    }
+    setState(() => _isLoadingRequests = true);
+    final result = await _pharmacyViewModel.getRequests(page: 1, limit: 10);
+    if (!mounted) {
+      return;
+    }
+    setState(() => _isLoadingRequests = false);
+    if (!result.isSuccess) {
+      _showMessage(context.tr('requestsLoadFailed'));
+      return;
+    }
+
+    final loadedRequests = result.requests
+        .map(PharmacyRequest.fromResponse)
+        .toList(growable: false);
+    setState(() {
+      _requests
+        ..clear()
+        ..addAll(loadedRequests);
+      _insights = result.insights;
+    });
+  }
+
   void _removeRequest(PharmacyRequest request) {
     setState(() {
       _requests.removeWhere(
@@ -382,6 +406,7 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
     _pharmacyViewModel = widget.viewModel ?? PharmacyViewModel();
     _sessionStorage = SecureAuthSessionStorage();
     _profileFuture = _pharmacyViewModel.getProfile();
+    _loadRequests();
     if (widget.requestStream == null) {
       _initializeSocket();
     }
@@ -459,36 +484,40 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _topBar(),
-          _welcomeCard(),
-          _sectionTitle(
-            context.tr('quickStatsToday'),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.circle, size: 8, color: AppColors.accent2),
-                const SizedBox(width: 5),
-                Text(
-                  context.tr('liveUpdates'),
-                  style: AppTextConstants.bodyStyle(
-                    context,
-                  ).copyWith(color: AppColors.accent2, fontSize: 12),
-                ),
-              ],
+    return RefreshIndicator(
+      onRefresh: _loadRequests,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _topBar(),
+            _welcomeCard(),
+            _sectionTitle(
+              context.tr('quickStatsToday'),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.circle, size: 8, color: AppColors.accent2),
+                  const SizedBox(width: 5),
+                  Text(
+                    context.tr('liveUpdates'),
+                    style: AppTextConstants.bodyStyle(
+                      context,
+                    ).copyWith(color: AppColors.accent2, fontSize: 12),
+                  ),
+                ],
+              ),
             ),
-          ),
-          _todayStats(),
-          PharmacyRequestsWidget(
-            initialRequests: _requests,
-            requestStream: widget.requestStream,
-            onSubmitResponse: widget.onSubmitResponse ?? _submitResponse,
-            onMarkUnavailable: widget.onMarkUnavailable ?? _removeRequest,
-          ),
-        ],
+            _todayStats(),
+            PharmacyRequestsWidget(
+              initialRequests: _requests,
+              requestStream: widget.requestStream,
+              onSubmitResponse: widget.onSubmitResponse ?? _submitResponse,
+              onMarkUnavailable: widget.onMarkUnavailable ?? _removeRequest,
+            ),
+          ],
+        ),
       ),
     );
   }

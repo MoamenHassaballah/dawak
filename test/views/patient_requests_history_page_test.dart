@@ -101,6 +101,11 @@ void main() {
       expect(find.text('Requests History'), findsOneWidget);
       expect(find.text('Request 3'), findsOneWidget);
 
+      await tester.drag(find.byType(ListView), const Offset(0, 300));
+      await tester.pumpAndSettle();
+      expect(requestUris, hasLength(2));
+      expect(requestUris.last.queryParameters, {'page': '1', 'limit': '20'});
+
       await tester.tap(find.byKey(const ValueKey('history-request-3')));
       await tester.pumpAndSettle();
       expect(find.text('Request details'), findsOneWidget);
@@ -137,7 +142,7 @@ void main() {
       await tester.drag(find.byType(ListView), const Offset(0, -10000));
       await tester.pumpAndSettle();
 
-      expect(requestUris, hasLength(2));
+      expect(requestUris, hasLength(3));
       expect(requestUris.last.queryParameters, {'page': '2', 'limit': '20'});
       await tester.scrollUntilVisible(
         find.text('Page two request'),

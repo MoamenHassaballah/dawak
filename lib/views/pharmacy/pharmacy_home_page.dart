@@ -1,5 +1,6 @@
 import 'package:dawak/views/pharmacy/pharmacy_account_page.dart';
 import 'package:dawak/views/pharmacy/pharmacy_main_requests_page.dart';
+import 'package:dawak/views/pharmacy/pharmacy_requests_history_page.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/views/views_constants/app_text_constants.dart';
 import 'package:easy_localization/easy_localization.dart';
@@ -21,7 +22,7 @@ class _PharmacyHomePageState extends State<PharmacyHomePage> {
       body: SafeArea(
         child: switch (_currentIndex) {
           0 => const PharmacyMainRequestsPage(),
-          1 => const PharmacyMainRequestsPage(),
+          1 => const PharmacyRequestsHistoryPage(),
           2 => const PharmacyAccountPage(),
           _ => const SizedBox.shrink(),
         },

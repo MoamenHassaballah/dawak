@@ -465,7 +465,7 @@ class _PharmacySignupScreenState extends State<PharmacySignupScreen> {
                                   Expanded(
                                     child: Text(
                                       context.tr('pharmacyLegalDocuments'),
-                                      textAlign: TextAlign.end,
+                                      textAlign: TextAlign.start,
                                       style: AppTextConstants.bodyStyle(context)
                                           .copyWith(
                                             color: AppColors.primary,

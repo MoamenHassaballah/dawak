@@ -195,6 +195,8 @@
     "viewPerformance": "View performance",
     "requestStatusResponding": "Responding",
     "requestStatusInProgress": "Replying",
+    "requestStatusResponded": "Responded",
+    "requestAlreadyResponded": "You have already responded to this request.",
     "repliesCompletedToday": "Replies completed",
     "requiresResponse": "Requires response",
     "requestStatusActive": "Active",
