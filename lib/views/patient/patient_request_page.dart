@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:dawak/network/socket_service.dart';
+import 'package:dawak/network/realtime_service.dart';
 import 'package:dawak/storage/auth_session_storage.dart';
 import 'package:dawak/viewmodels/patient_viewmodel.dart';
 import 'package:dawak/viewmodels/patient_requests_repository.dart';
@@ -40,13 +40,14 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
   late Future<PatientProfileResult> _profileFuture;
   late final AuthSessionStorage _sessionStorage;
   final List<Map<String, dynamic>> _requests = [];
-  final StreamController<Map<String, dynamic>> _requestResponseEvents =
-      StreamController<Map<String, dynamic>>.broadcast();
   StreamSubscription<Map<String, dynamic>>? _responseSubscription;
-  bool _isRetryingSocket = false;
+  final ValueNotifier<bool> _realtimeConnectionStatus = ValueNotifier(false);
+  bool _isRetryingRealtime = false;
   bool _isLoadingRequests = true;
   int _requestLoadGeneration = 0;
   PatientRequestsFailure? _requestLoadFailure;
+
+  RealtimeService? _realtimeService;
 
   @override
   void initState() {
@@ -60,12 +61,80 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
         widget.requestsRepository ??
         PatientRequestsRepository(sessionStorage: _sessionStorage);
     _loadTodayRequests();
-    _responseSubscription = (widget.responseStream ??
-            SocketService.instance.newResponses)
-        .listen(_handleNewResponse);
-    if (widget.responseStream == null) {
-      _initializeSocket();
+    if (widget.responseStream != null) {
+      _responseSubscription = widget.responseStream!.listen(_handleNewResponse);
+    } else {
+      _initializeRealtime();
     }
+  }
+
+  Future<void> _initializeRealtime() async {
+    if (_isRetryingRealtime) {
+      return;
+    }
+    setState(() => _isRetryingRealtime = true);
+    try {
+      final patientId = await _sessionStorage.readUserId();
+      final accessToken = await _sessionStorage.readAccessToken();
+      if (!mounted ||
+          patientId?.trim().isNotEmpty != true ||
+          accessToken?.trim().isNotEmpty != true) {
+        _realtimeConnectionStatus.value = false;
+        return;
+      }
+
+      final realtimeService = _realtimeService ??= RealtimeService(
+        connectionStatus: _realtimeConnectionStatus,
+      );
+      await realtimeService.listenToRequestsAndResponses(
+        pharmacyId: patientId!,
+        accessToken: accessToken!,
+        onNewRequest: (request) =>
+            _handleRealtimeRequest(request, patientId: patientId),
+        onRequestUpdated: (request) =>
+            _handleRealtimeRequest(request, patientId: patientId),
+        onNewResponse: _handleNewResponse,
+        onResponseUpdated: _handleResponseUpdated,
+      );
+    } catch (error) {
+      debugPrint('Realtime initialization error: $error');
+      _realtimeConnectionStatus.value = false;
+    } finally {
+      _isRetryingRealtime = false;
+      if (mounted) {
+        setState(() {});
+      }
+    }
+  }
+
+  void _handleRealtimeRequest(
+    Map<String, dynamic> request, {
+    required String patientId,
+  }) {
+    if (!mounted ||
+        request['patient_id']?.toString() != patientId ||
+        request['id'] == null) {
+      return;
+    }
+
+    final requestId = request['id'].toString();
+    final existingIndex = _requests.indexWhere(
+      (item) => item['id']?.toString() == requestId,
+    );
+    final existingResponses = existingIndex >= 0
+        ? _responsesForRequest(_requests[existingIndex])
+        : <Map<String, dynamic>>[];
+    final normalizedRequest = <String, dynamic>{
+      ...request,
+      'responses': existingResponses,
+    };
+    setState(() {
+      if (existingIndex >= 0) {
+        _requests[existingIndex] = normalizedRequest;
+      } else {
+        _requests.insert(0, normalizedRequest);
+      }
+    });
   }
 
   @override
@@ -80,7 +149,8 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
     if (responseSubscription != null) {
       unawaited(responseSubscription.cancel());
     }
-    unawaited(_requestResponseEvents.close());
+    _realtimeService?.stopListening();
+    _realtimeConnectionStatus.dispose();
     super.dispose();
   }
 
@@ -93,10 +163,7 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
       });
     }
 
-    final result = await _requestsRepository.getRequests(
-      page: 1,
-      today: true,
-    );
+    final result = await _requestsRepository.getRequests(page: 1, today: true);
     if (!mounted || generation != _requestLoadGeneration) {
       return;
     }
@@ -105,15 +172,35 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
       _requestLoadFailure = result.failure;
       if (result.isSuccess) {
         final latestRequests = result.requests;
-        for (final request in _requests) {
-          final index = latestRequests.indexWhere(
-            (item) => item['id']?.toString() == request['id']?.toString(),
-          );
-          if (index >= 0) {
-            latestRequests[index] = request;
-          } else {
-            latestRequests.insert(0, request);
+        for (final latestRequest in latestRequests) {
+          Map<String, dynamic>? existingRequest;
+          for (final request in _requests) {
+            if (request['id']?.toString() == latestRequest['id']?.toString()) {
+              existingRequest = request;
+              break;
+            }
           }
+          if (existingRequest == null) {
+            continue;
+          }
+
+          final responses = _responsesForRequest(latestRequest);
+          for (final existingResponse in _responsesForRequest(
+            existingRequest,
+          )) {
+            final responseId = existingResponse['id']?.toString();
+            final index = responseId?.isNotEmpty == true
+                ? responses.indexWhere(
+                    (response) => response['id']?.toString() == responseId,
+                  )
+                : -1;
+            if (index >= 0) {
+              responses[index] = existingResponse;
+            } else {
+              responses.insert(0, existingResponse);
+            }
+          }
+          latestRequest['responses'] = responses;
         }
         _requests
           ..clear()
@@ -175,33 +262,20 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
     return '${localizations.formatMediumDate(date)} · $formattedTime';
   }
 
-  Future<void> _initializeSocket() async {
-    if (_isRetryingSocket) {
-      return;
-    }
-    _isRetryingSocket = true;
-    try {
-      final accessToken = await _sessionStorage.readAccessToken();
-
-      if (!mounted || accessToken == null || accessToken.isEmpty) {
-        debugPrint('No access token found.');
-        return;
-      }
-
-      await SocketService.instance.connect(accessToken);
-
-      if (!mounted) return;
-    } catch (error) {
-      debugPrint('Socket initialization error: $error');
-    } finally {
-      _isRetryingSocket = false;
-      if (mounted) {
-        setState(() {});
-      }
-    }
+  void _handleNewResponse(Map<String, dynamic> response) {
+    _handleResponseEvent(response, replaceExisting: false);
   }
 
-  void _handleNewResponse(Map<String, dynamic> response) {
+  void _handleResponseUpdated(Map<String, dynamic> response) {
+    _handleResponseEvent(response, replaceExisting: true);
+  }
+
+  void _handleResponseEvent(
+    Map<String, dynamic> response, {
+    required bool replaceExisting,
+  }) {
+    debugPrint("new response added: ${response.toString()}");
+
     if (!mounted) {
       return;
     }
@@ -209,24 +283,20 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
     final responseData = response['response'] is Map
         ? Map<String, dynamic>.from(response['response'] as Map)
         : response;
-    if (responseData['id']?.toString().trim().isNotEmpty != true) {
-      debugPrint('Received a pharmacy response without an ID.');
+    if (responseData['status'] is! bool) {
+      debugPrint('Received a pharmacy response without a valid status.');
       return;
     }
 
-    final requestId =
-        responseData['request_id'] ?? response['request_id'];
+    final requestId = responseData['request_id'] ?? response['request_id'];
     if (requestId == null) {
       debugPrint('Received a pharmacy response without a request ID.');
       return;
     }
 
-    final pharmacyValue = response['pharmacy'] ?? responseData['pharmacy'];
     final normalizedResponse = <String, dynamic>{
       ...responseData,
       'request_id': requestId,
-      if (pharmacyValue is Map)
-        'pharmacy': Map<String, dynamic>.from(pharmacyValue),
     };
     final requestIndex = _requests.indexWhere(
       (request) => request['id']?.toString() == requestId.toString(),
@@ -234,17 +304,28 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
     if (requestIndex >= 0) {
       final request = _requests[requestIndex];
       final responses = _responsesForRequest(request);
-      final responseId = normalizedResponse['id'].toString();
-      if (responses.any((item) => item['id']?.toString() == responseId)) {
+      final responseId = normalizedResponse['id']?.toString().trim();
+      final existingIndex = responseId?.isNotEmpty == true
+          ? responses.indexWhere((item) => item['id']?.toString() == responseId)
+          : -1;
+      if (existingIndex >= 0 && !replaceExisting) {
         return;
       }
 
       setState(() {
-        responses.insert(0, normalizedResponse);
-        request['responses'] = responses;
+        if (existingIndex >= 0) {
+          responses[existingIndex] = normalizedResponse;
+        } else {
+          responses.insert(0, normalizedResponse);
+        }
+        _requests[requestIndex] = <String, dynamic>{
+          ...request,
+          'responses': responses,
+        };
       });
+    } else {
+      unawaited(_loadTodayRequests());
     }
-    _requestResponseEvents.add(normalizedResponse);
   }
 
   List<Map<String, dynamic>> _responsesForRequest(
@@ -260,13 +341,10 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
         .toList();
   }
 
-  int _responseCount(
-    Map<String, dynamic> request, {
-    required bool available,
-  }) {
-    return _responsesForRequest(request)
-        .where((response) => response['status'] == available)
-        .length;
+  int _responseCount(Map<String, dynamic> request, {required bool available}) {
+    return _responsesForRequest(
+      request,
+    ).where((response) => response['status'] == available).length;
   }
 
   String _requestErrorMessage(BuildContext context) {
@@ -286,15 +364,28 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
   }
 
   Future<void> _openRequestDetails(Map<String, dynamic> request) async {
+    if (widget.responseStream == null) {
+      await _realtimeService?.stopListening();
+    }
+    if (!mounted) {
+      return;
+    }
+
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => PatientRequestDetailsPage(
           request: Map<String, dynamic>.from(request),
           responses: _responsesForRequest(request),
-          responseStream: _requestResponseEvents.stream,
         ),
       ),
     );
+
+    if (widget.responseStream == null && mounted) {
+      Future.delayed(Duration(milliseconds: 600), () async {
+        await _initializeRealtime();
+        await _loadTodayRequests();
+      });
+    }
   }
 
   @override
@@ -303,195 +394,197 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
       onRefresh: _loadTodayRequests,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: 16),
-            child: Row(
-              children: [
-                Expanded(
-                  child: FutureBuilder<PatientProfileResult>(
-                    future: _profileFuture,
-                    builder: (context, snapshot) {
-                      final result = snapshot.data;
-                      final firstName = result?.profile?.name.trim();
-                      final greeting =
-                          snapshot.hasError ||
-                              (result != null && !result.isSuccess)
-                          ? context.tr('patientGreetingLoadError')
-                          : firstName?.isNotEmpty == true
-                          ? context.tr(
-                              'patientGreetingWithName',
-                              namedArgs: {'name': firstName!},
-                            )
-                          : context.tr('patientGreeting');
-
-                      return Text(
-                        greeting,
-                        textAlign: TextAlign.start,
-                        style: AppTextConstants.headingStyle(
-                          context,
-                        ).copyWith(color: AppColors.primary, fontSize: 28),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(width: 12),
-                ValueListenableBuilder<bool>(
-                  valueListenable: SocketService.instance.connectionStatus,
-                  builder: (context, isConnected, _) => Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.circle,
-                        size: 12,
-                        color: isConnected ? Colors.green : Colors.red,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        context.tr(
-                          isConnected
-                              ? 'socketConnected'
-                              : 'socketDisconnected',
-                        ),
-                        style: AppTextConstants.bodyStyle(
-                          context,
-                        ).copyWith(fontSize: 12),
-                      ),
-                      if (!isConnected)
-                        TextButton.icon(
-                          onPressed: _isRetryingSocket
-                              ? null
-                              : _initializeSocket,
-                          icon: _isRetryingSocket
-                              ? const SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.refresh, size: 18),
-                          label: Text(context.tr('retry')),
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(horizontal: 4),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          _OrderMedicineBanner(onOrderNow: _openCreateRequestDialog),
-          const SizedBox(height: 32),
-          Directionality(
-            textDirection: .ltr,
-            child: Row(
-              children: [
-                const Expanded(
-                  child: _ShortcutCard(
-                    icon: Icons.near_me_outlined,
-                    title: 'nearestPharmacy',
-                    subtitle: 'browseMap',
-                  ),
-                ),
-                const SizedBox(width: 10),
-                const Expanded(
-                  child: _ShortcutCard(
-                    icon: Icons.cached,
-                    title: 'reorder',
-                    subtitle: 'previousOrders',
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _ShortcutCard(
-                    icon: Icons.document_scanner_outlined,
-                    title: 'newPrescription',
-                    subtitle: 'uploadPrescription',
-                    highlighted: true,
-                    onTap: _openCreateRequestDialog,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 36),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                context.tr('recentOrders'),
-                style: AppTextConstants.headingStyle(
-                  context,
-                ).copyWith(fontSize: 25, color: AppColors.primary),
-              ),
-              TextButton.icon(
-                onPressed: () {},
-                icon: const Icon(Icons.arrow_forward_ios_outlined),
-                label: Text(context.tr('viewAllOrders')),
-                iconAlignment: IconAlignment.end,
-                style: TextButton.styleFrom(
-                  foregroundColor: AppColors.primary,
-                  textStyle: AppTextConstants.bodyStyle(context),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          if (_isLoadingRequests && _requests.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(24),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_requestLoadFailure != null && _requests.isEmpty)
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 24),
-              child: Column(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: Row(
                 children: [
-                  Text(
-                    _requestErrorMessage(context),
-                    textAlign: TextAlign.center,
-                    style: AppTextConstants.bodyStyle(
-                      context,
-                    ).copyWith(color: AppColors.grey),
+                  Expanded(
+                    child: FutureBuilder<PatientProfileResult>(
+                      future: _profileFuture,
+                      builder: (context, snapshot) {
+                        final result = snapshot.data;
+                        final firstName = result?.profile?.name.trim();
+                        final greeting =
+                            snapshot.hasError ||
+                                (result != null && !result.isSuccess)
+                            ? context.tr('patientGreetingLoadError')
+                            : firstName?.isNotEmpty == true
+                            ? context.tr(
+                                'patientGreetingWithName',
+                                namedArgs: {'name': firstName!},
+                              )
+                            : context.tr('patientGreeting');
+
+                        return Text(
+                          greeting,
+                          textAlign: TextAlign.start,
+                          style: AppTextConstants.headingStyle(
+                            context,
+                          ).copyWith(color: AppColors.primary, fontSize: 28),
+                        );
+                      },
+                    ),
                   ),
-                  TextButton.icon(
-                    onPressed: _loadTodayRequests,
-                    icon: const Icon(Icons.refresh),
-                    label: Text(context.tr('retry')),
+                  const SizedBox(width: 12),
+                  ValueListenableBuilder<bool>(
+                    valueListenable: _realtimeConnectionStatus,
+                    builder: (context, isConnected, _) => Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.circle,
+                          size: 12,
+                          color: isConnected ? Colors.green : Colors.red,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          context.tr(
+                            isConnected
+                                ? 'realtimeConnected'
+                                : 'realtimeDisconnected',
+                          ),
+                          style: AppTextConstants.bodyStyle(
+                            context,
+                          ).copyWith(fontSize: 12),
+                        ),
+                        if (!isConnected)
+                          TextButton.icon(
+                            onPressed: _isRetryingRealtime
+                                ? null
+                                : _initializeRealtime,
+                            icon: _isRetryingRealtime
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.refresh, size: 18),
+                            label: Text(context.tr('retry')),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ],
               ),
-            )
-          else if (_requests.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 24),
-              child: Text(
-                context.tr('noRecentOrders'),
-                textAlign: TextAlign.center,
-                style: AppTextConstants.bodyStyle(
-                  context,
-                ).copyWith(color: AppColors.grey),
+            ),
+            _OrderMedicineBanner(onOrderNow: _openCreateRequestDialog),
+            const SizedBox(height: 32),
+            Directionality(
+              textDirection: .ltr,
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: _ShortcutCard(
+                      icon: Icons.near_me_outlined,
+                      title: 'nearestPharmacy',
+                      subtitle: 'browseMap',
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: _ShortcutCard(
+                      icon: Icons.cached,
+                      title: 'reorder',
+                      subtitle: 'previousOrders',
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _ShortcutCard(
+                      icon: Icons.document_scanner_outlined,
+                      title: 'newPrescription',
+                      subtitle: 'uploadPrescription',
+                      highlighted: true,
+                      onTap: _openCreateRequestDialog,
+                    ),
+                  ),
+                ],
               ),
-            )
-          else
-            for (final request in _requests)
-              PatientRequestWidget(
-                key: ValueKey('request-card-${request['id']}'),
-                name: request['name']?.toString() ?? '',
-                date: _formatRequestDate(context, request['created_at']),
-                acceptedCount: _responseCount(request, available: true),
-                rejectedCount: _responseCount(request, available: false),
-                isActive: true,
-                translateName: false,
-                translateDate: false,
-                onTap: () => _openRequestDetails(request),
-              ),
+            ),
+            const SizedBox(height: 36),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  context.tr('recentOrders'),
+                  style: AppTextConstants.headingStyle(
+                    context,
+                  ).copyWith(fontSize: 25, color: AppColors.primary),
+                ),
+                TextButton.icon(
+                  onPressed: () {},
+                  icon: const Icon(Icons.arrow_forward_ios_outlined),
+                  label: Text(context.tr('viewAllOrders')),
+                  iconAlignment: IconAlignment.end,
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.primary,
+                    textStyle: AppTextConstants.bodyStyle(context),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (_isLoadingRequests && _requests.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_requestLoadFailure != null && _requests.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Column(
+                  children: [
+                    Text(
+                      _requestErrorMessage(context),
+                      textAlign: TextAlign.center,
+                      style: AppTextConstants.bodyStyle(
+                        context,
+                      ).copyWith(color: AppColors.grey),
+                    ),
+                    TextButton.icon(
+                      onPressed: _loadTodayRequests,
+                      icon: const Icon(Icons.refresh),
+                      label: Text(context.tr('retry')),
+                    ),
+                  ],
+                ),
+              )
+            else if (_requests.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Text(
+                  context.tr('noRecentOrders'),
+                  textAlign: TextAlign.center,
+                  style: AppTextConstants.bodyStyle(
+                    context,
+                  ).copyWith(color: AppColors.grey),
+                ),
+              )
+            else
+              for (final request in _requests)
+                PatientRequestWidget(
+                  key: ValueKey('request-card-${request['id']}'),
+                  name: request['name']?.toString() ?? '',
+                  date: _formatRequestDate(context, request['created_at']),
+                  acceptedCount: _responseCount(request, available: true),
+                  rejectedCount: _responseCount(request, available: false),
+                  isActive: true,
+                  translateName: false,
+                  translateDate: false,
+                  onTap: () => _openRequestDetails(request),
+                ),
           ],
         ),
       ),

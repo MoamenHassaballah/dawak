@@ -138,7 +138,6 @@ class PharmacyViewModel extends ChangeNotifier {
         );
       }
 
-      debugPrint("ph req list body: ${response.body}");
       final decoded = jsonDecode(response.body);
       if (decoded is! Map<String, dynamic> || decoded['success'] != true) {
         return const PharmacyRequestsPageResult.failure(
@@ -507,6 +506,30 @@ class PharmacyViewModel extends ChangeNotifier {
     required int amount,
     required String notes,
   }) async {
+    return _postRequestResponse({
+      'request_id': requestId,
+      'price': price,
+      'amount': amount,
+      'notes': notes,
+      'status': true,
+    });
+  }
+
+  Future<PharmacyResponseResult> cancelRequestResponse({
+    required int requestId,
+  }) async {
+    return _postRequestResponse({
+      'request_id': requestId,
+      'price': 1,
+      'amount': 1,
+      'notes': "",
+      'status': false,
+    });
+  }
+
+  Future<PharmacyResponseResult> _postRequestResponse(
+    Map<String, dynamic> requestBody,
+  ) async {
     if (_isLoading) {
       return const PharmacyResponseResult.failure(
         PharmacyProfileFailure.server,
@@ -525,14 +548,9 @@ class PharmacyViewModel extends ChangeNotifier {
       final response = await _api.post(
         ApiEndpoints.createRequestResponse,
         headers: {'Authorization': 'Bearer $accessToken'},
-        body: {
-          'request_id': requestId,
-          'price': price,
-          'amount': amount,
-          'notes': notes,
-          'status': true,
-        },
+        body: requestBody,
       );
+
       final responseMessage = _messageFromBody(response.body);
       if (!_isSuccessfulStatus(response.statusCode)) {
         return PharmacyResponseResult.failure(

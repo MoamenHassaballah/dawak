@@ -192,25 +192,11 @@ void main() {
       findsOneWidget,
     );
     expect(find.byType(Image), findsWidgets);
-    expect(find.text('Responded medicine'), findsOneWidget);
+    expect(find.text('Responded medicine'), findsNothing);
     expect(
-      find.byKey(const ValueKey('unavailable-request-responded-request')),
-      findsNothing,
-    );
-
-    await tester.tap(
       find.byKey(const ValueKey('expand-request-responded-request')),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('لقد ردت بالفعل على هذا الطلب.'), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('submit-response-responded-request')),
       findsNothing,
     );
-    await tester.tap(
-      find.byKey(const ValueKey('collapse-request-responded-request')),
-    );
-    await tester.pumpAndSettle();
 
     await tester.tap(
       find.byKey(const ValueKey('expand-request-incoming-request')),

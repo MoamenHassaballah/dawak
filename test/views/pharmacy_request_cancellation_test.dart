@@ -27,6 +27,7 @@ void main() {
             localizationsDelegates: context.localizationDelegates,
             home: Scaffold(
               body: PharmacyRequestsWidget(
+                unrespondedOnly: true,
                 initialRequests: const [
                   PharmacyRequest(
                     id: 'request-2',
@@ -35,6 +36,16 @@ void main() {
                     receivedMinutesAgo: 2,
                     responseMinutesRemaining: 7,
                     availablePharmacies: 2,
+                  ),
+                  PharmacyRequest(
+                    id: 'responded-request',
+                    medicineNameKey: '',
+                    detailsKey: '',
+                    receivedMinutesAgo: 0,
+                    responseMinutesRemaining: 0,
+                    availablePharmacies: 0,
+                    medicineName: 'Responded medicine',
+                    hasResponded: true,
                   ),
                 ],
               ),
@@ -51,6 +62,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('كونكور 5 ملغ (Concor)'), findsNothing);
+    expect(find.text('Responded medicine'), findsNothing);
     expect(find.text('Recent requests (0 new)'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

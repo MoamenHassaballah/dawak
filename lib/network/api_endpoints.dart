@@ -1,6 +1,19 @@
+import 'dart:io';
+
 class ApiEndpoints {
-  static final baseUrl =
-      "https://dawak-backend.vercel.app/"; //"http://localhost:3001/";
+  //static final baseUrl = "http://10.0.2.2:3001/";
+  //"https://dawak-backend.vercel.app/"; //"http://localhost:3001/";
+
+  static String get baseUrl {
+    if (Platform.isAndroid) {
+      return "https://dawak-backend.vercel.app/"; //'http://10.0.2.2:3001/';
+    } else if (Platform.isIOS) {
+      return "https://dawak-backend.vercel.app/"; //'http://localhost:3001/';
+    }
+
+    throw UnsupportedError('Unsupported platform');
+  }
+
   static final patientSignup = "/auth/patient/signup";
   static final pharmacySignup = "/auth/pharmacy/signup";
   static final login = "/auth/login";

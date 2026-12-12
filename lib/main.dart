@@ -1,3 +1,4 @@
+import 'package:dawak/network/one_signal_service.dart';
 import 'package:dawak/splash_screen.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/viewmodels/auth_viewmodel.dart';
@@ -19,6 +20,8 @@ Future<void> main() async {
   final session = Supabase.instance.client.auth.currentSession;
   debugPrint("auth session: $session");
   if (session != null) {}
+
+  await OneSignalService.initialize();
 
   runApp(
     EasyLocalization(

@@ -1,6 +1,8 @@
 import 'dart:async';
 
-import 'package:dawak/network/socket_service.dart';
+import 'package:dawak/network/realtime_service.dart';
+import 'package:dawak/storage/auth_session_storage.dart';
+import 'package:dawak/viewmodels/patient_requests_repository.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/views/views_constants/app_text_constants.dart';
 import 'package:easy_localization/easy_localization.dart';
@@ -13,11 +15,15 @@ class PatientRequestDetailsPage extends StatefulWidget {
     required this.request,
     required this.responses,
     this.responseStream,
+    this.requestsRepository,
+    this.sessionStorage,
   });
 
   final Map<String, dynamic> request;
   final List<Map<String, dynamic>> responses;
   final Stream<Map<String, dynamic>>? responseStream;
+  final PatientRequestsRepository? requestsRepository;
+  final AuthSessionStorage? sessionStorage;
 
   @override
   State<PatientRequestDetailsPage> createState() =>
@@ -25,8 +31,13 @@ class PatientRequestDetailsPage extends StatefulWidget {
 }
 
 class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
-  late final StreamSubscription<Map<String, dynamic>> _responseSubscription;
+  StreamSubscription<Map<String, dynamic>>? _responseSubscription;
+  PatientRequestsRepository? _requestsRepository;
+  bool _ownsRequestsRepository = false;
+  late final AuthSessionStorage _sessionStorage;
+  RealtimeService? _realtimeService;
   late final List<Map<String, dynamic>> _responses;
+  int _refreshGeneration = 0;
   _ResponseFilter _filter = _ResponseFilter.all;
 
   @override
@@ -35,19 +46,41 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
     _responses = widget.responses
         .map((response) => Map<String, dynamic>.from(response))
         .toList();
-    _responseSubscription =
-        (widget.responseStream ?? SocketService.instance.newResponses).listen(
-          _handleNewResponse,
-        );
+    if (widget.responseStream != null) {
+      _responseSubscription = widget.responseStream!.listen(_handleNewResponse);
+    } else {
+      _sessionStorage = widget.sessionStorage ?? SecureAuthSessionStorage();
+      _ownsRequestsRepository = widget.requestsRepository == null;
+      _requestsRepository =
+          widget.requestsRepository ??
+          PatientRequestsRepository(sessionStorage: _sessionStorage);
+      _initializeRealtime();
+    }
+
+    _refreshResponsesFromApi();
   }
 
   @override
   void dispose() {
-    unawaited(_responseSubscription.cancel());
+    final responseSubscription = _responseSubscription;
+    if (responseSubscription != null) {
+      unawaited(responseSubscription.cancel());
+    }
+    _realtimeService?.stopListening();
+    if (_ownsRequestsRepository) {
+      _requestsRepository?.dispose();
+    }
     super.dispose();
   }
 
   void _handleNewResponse(Map<String, dynamic> event) {
+    _handleResponseEvent(event, replaceExisting: false);
+  }
+
+  void _handleResponseEvent(
+    Map<String, dynamic> event, {
+    required bool replaceExisting,
+  }) {
     final responseValue = event['response'];
     final response = responseValue is Map
         ? Map<String, dynamic>.from(responseValue)
@@ -58,34 +91,117 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
     }
 
     final responseId = response['id']?.toString().trim();
-    if (responseId == null ||
-        responseId.isEmpty ||
-        _responses.any((item) => item['id']?.toString() == responseId)) {
+    if (responseId == null || responseId.isEmpty) {
+      return;
+    }
+
+    final existingIndex = _responses.indexWhere(
+      (item) => item['id']?.toString() == responseId,
+    );
+    if (existingIndex >= 0 && !replaceExisting) {
       return;
     }
 
     final pharmacyValue = event['pharmacy'] ?? response['pharmacy'];
     setState(() {
-      _responses.insert(0, {
+      final normalizedResponse = {
         ...response,
         'request_id': eventRequestId,
         if (pharmacyValue is Map)
           'pharmacy': Map<String, dynamic>.from(pharmacyValue),
-      });
+      };
+      if (existingIndex >= 0) {
+        _responses[existingIndex] = normalizedResponse;
+      } else {
+        _responses.insert(0, normalizedResponse);
+      }
     });
+    if (widget.responseStream == null) {
+      unawaited(_refreshResponsesFromApi());
+    }
   }
 
-  bool _hasAlternative(Map<String, dynamic> response) {
-    final alternative =
-        response['alternative_medicine'] ?? response['alternativeMedicine'];
-    return alternative is String && alternative.trim().isNotEmpty;
+  Future<void> _initializeRealtime() async {
+    try {
+      final patientId = await _sessionStorage.readUserId();
+      final accessToken = await _sessionStorage.readAccessToken();
+      if (!mounted ||
+          patientId?.trim().isNotEmpty != true ||
+          accessToken?.trim().isNotEmpty != true) {
+        return;
+      }
+
+      final realtimeService = _realtimeService ??= RealtimeService();
+      await realtimeService.listenToRequestsAndResponses(
+        pharmacyId: patientId!,
+        accessToken: accessToken!,
+        onNewRequest: (_) {},
+        onRequestUpdated: (_) {},
+        onNewResponse: _handleRealtimeResponse,
+        onResponseUpdated: _handleRealtimeResponse,
+      );
+    } catch (error) {
+      debugPrint('Request details realtime initialization error: $error');
+    }
+  }
+
+  void _handleRealtimeResponse(Map<String, dynamic> event) {
+    final responseValue = event['response'];
+    final response = responseValue is Map
+        ? Map<String, dynamic>.from(responseValue)
+        : Map<String, dynamic>.from(event);
+    final requestId = response['request_id'] ?? event['request_id'];
+    if (requestId?.toString() != widget.request['id']?.toString()) {
+      return;
+    }
+    unawaited(_refreshResponsesFromApi());
+  }
+
+  Future<void> _refreshResponsesFromApi() async {
+    final requestsRepository = _requestsRepository;
+    if (requestsRepository == null) {
+      return;
+    }
+    final generation = ++_refreshGeneration;
+    final result = await requestsRepository.getRequests(
+      page: 1,
+      today: false,
+      limit: 100,
+    );
+    if (!mounted || generation != _refreshGeneration || !result.isSuccess) {
+      return;
+    }
+
+    final requestId = widget.request['id']?.toString();
+    Map<String, dynamic>? request;
+    for (final item in result.requests) {
+      if (item['id']?.toString() == requestId) {
+        request = item;
+        break;
+      }
+    }
+    final responses = request?['responses'];
+    if (responses is! List) {
+      return;
+    }
+
+    final refreshedResponses = responses
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
+    setState(() {
+      _responses
+        ..clear()
+        ..addAll(refreshedResponses);
+    });
   }
 
   List<Map<String, dynamic>> get _visibleResponses => switch (_filter) {
     _ResponseFilter.all => _responses,
     _ResponseFilter.available =>
       _responses.where((response) => response['status'] == true).toList(),
-    _ResponseFilter.alternatives => _responses.where(_hasAlternative).toList(),
+    _ResponseFilter.unavailable =>
+      _responses.where((response) => response['status'] == false).toList(),
   };
 
   String _dateLabel(BuildContext context, Object? rawDate) {
@@ -229,6 +345,35 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
         children: [
           Row(
             children: [
+              CircleAvatar(
+                radius: 21,
+                backgroundColor: AppColors.background,
+                child: image != null && image.isNotEmpty
+                    ? ClipOval(
+                        child: Image.network(
+                          image,
+                          width: 42,
+                          height: 42,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => pharmacyIcon,
+                        ),
+                      )
+                    : pharmacyIcon,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _displayValue(context, pharmacy['name']),
+                  textAlign: TextAlign.start,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextConstants.subheadingStyle(
+                    context,
+                  ).copyWith(color: AppColors.primary, fontSize: 16),
+                ),
+              ),
+              const SizedBox(width: 8),
+
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                 decoration: BoxDecoration(
@@ -251,34 +396,6 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  _displayValue(context, pharmacy['name']),
-                  textAlign: TextAlign.start,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTextConstants.subheadingStyle(
-                    context,
-                  ).copyWith(color: AppColors.primary, fontSize: 16),
-                ),
-              ),
-              const SizedBox(width: 8),
-              CircleAvatar(
-                radius: 21,
-                backgroundColor: AppColors.background,
-                child: image != null && image.isNotEmpty
-                    ? ClipOval(
-                        child: Image.network(
-                          image,
-                          width: 42,
-                          height: 42,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => pharmacyIcon,
-                        ),
-                      )
-                    : pharmacyIcon,
-              ),
             ],
           ),
           if (address?.isNotEmpty == true) ...[
@@ -293,27 +410,29 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
               ),
             ),
           ],
-          const Divider(height: 20),
-          _responseDetailRow(
-            context,
-            label: context.tr('responseAmount'),
-            value: _displayValue(context, response['amount']),
-            suffix: context.tr('numberOfPacks'),
-          ),
-          const Divider(height: 18),
-          _responseDetailRow(
-            context,
-            label: context.tr('responsePrice'),
-            value: _displayValue(context, response['price']),
-            suffix: 'ج.م',
-          ),
-          if (alternative is String && alternative.trim().isNotEmpty) ...[
+          if (isAvailable) ...[
+            const Divider(height: 20),
+            _responseDetailRow(
+              context,
+              label: context.tr('responseAmount'),
+              value: _displayValue(context, response['amount']),
+              suffix: context.tr('numberOfPacks'),
+            ),
             const Divider(height: 18),
             _responseDetailRow(
               context,
-              label: context.tr('responseAlternative'),
-              value: alternative,
+              label: context.tr('responsePrice'),
+              value: _displayValue(context, response['price']),
+              suffix: 'ج.م',
             ),
+            if (alternative is String && alternative.trim().isNotEmpty) ...[
+              const Divider(height: 18),
+              _responseDetailRow(
+                context,
+                label: context.tr('responseAlternative'),
+                value: alternative,
+              ),
+            ],
           ],
           if (response['notes'] != null) ...[
             const Divider(height: 18),
@@ -389,6 +508,14 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
     return Row(
       children: [
         Text(
+          label,
+          style: AppTextConstants.bodyStyle(
+            context,
+          ).copyWith(color: AppColors.primary, fontSize: 12),
+        ),
+
+        const Spacer(),
+        Text(
           value,
           style: AppTextConstants.subheadingStyle(
             context,
@@ -403,13 +530,6 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
             ).copyWith(color: AppColors.grey, fontSize: 11),
           ),
         ],
-        const Spacer(),
-        Text(
-          label,
-          style: AppTextConstants.bodyStyle(
-            context,
-          ).copyWith(color: AppColors.primary, fontSize: 12),
-        ),
       ],
     );
   }
@@ -419,129 +539,135 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
     final availableCount = _responses
         .where((response) => response['status'] == true)
         .length;
-    final alternativeCount = _responses.where(_hasAlternative).length;
+    final unavailableCount = _responses
+        .where((response) => response['status'] == false)
+        .length;
     final visibleResponses = _visibleResponses;
 
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.arrow_back),
-                    color: AppColors.primary,
-                    tooltip: context.tr('back'),
-                  ),
-                  Text(
-                    context.tr('requestDetailsTitle'),
-                    style: AppTextConstants.headingStyle(
-                      context,
-                    ).copyWith(color: AppColors.primary, fontSize: 22),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              _requestSummary(context),
-              const SizedBox(height: 22),
-              Text(
-                context.tr(
-                  'pharmacyRepliesCount',
-                  namedArgs: {'count': '${_responses.length}'},
+        child: RefreshIndicator(
+          onRefresh: _refreshResponsesFromApi,
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    IconButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.arrow_back),
+                      color: AppColors.primary,
+                      tooltip: context.tr('back'),
+                    ),
+                    Text(
+                      context.tr('requestDetailsTitle'),
+                      style: AppTextConstants.headingStyle(
+                        context,
+                      ).copyWith(color: AppColors.primary, fontSize: 22),
+                    ),
+                  ],
                 ),
-                textAlign: TextAlign.start,
-                style: AppTextConstants.subheadingStyle(
-                  context,
-                ).copyWith(color: AppColors.primary, fontSize: 17),
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                alignment: WrapAlignment.start,
-                spacing: 7,
-                children: [
-                  _filterChip(
+                const SizedBox(height: 10),
+                _requestSummary(context),
+                const SizedBox(height: 22),
+                Text(
+                  context.tr(
+                    'pharmacyRepliesCount',
+                    namedArgs: {'count': '${_responses.length}'},
+                  ),
+                  textAlign: TextAlign.start,
+                  style: AppTextConstants.subheadingStyle(
                     context,
-                    filter: _ResponseFilter.all,
-                    label: context.tr('allResponses'),
-                    count: _responses.length,
-                  ),
-                  _filterChip(
-                    context,
-                    filter: _ResponseFilter.available,
-                    label: context.tr('availableResponses'),
-                    count: availableCount,
-                  ),
-                  _filterChip(
-                    context,
-                    filter: _ResponseFilter.alternatives,
-                    label: context.tr('alternativeResponses'),
-                    count: alternativeCount,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              if (visibleResponses.isEmpty)
-                Container(
-                  margin: const EdgeInsets.only(top: 4),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 36,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(14),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppColors.primary.withValues(alpha: 0.04),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    children: [
-                      Container(
-                        width: 68,
-                        height: 68,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFD0F8EC),
-                          shape: BoxShape.circle,
+                  ).copyWith(color: AppColors.primary, fontSize: 17),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  alignment: WrapAlignment.start,
+                  spacing: 7,
+                  children: [
+                    _filterChip(
+                      context,
+                      filter: _ResponseFilter.all,
+                      label: context.tr('allResponses'),
+                      count: _responses.length,
+                    ),
+                    _filterChip(
+                      context,
+                      filter: _ResponseFilter.available,
+                      label: context.tr('availableResponses'),
+                      count: availableCount,
+                    ),
+                    _filterChip(
+                      context,
+                      filter: _ResponseFilter.unavailable,
+                      label: context.tr('unavailableResponses'),
+                      count: unavailableCount,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (visibleResponses.isEmpty)
+                  Container(
+                    margin: const EdgeInsets.only(top: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 36,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      boxShadow: [
+                        BoxShadow(
+                          color: AppColors.primary.withValues(alpha: 0.04),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
                         ),
-                        child: const Icon(
-                          Icons.hourglass_empty,
-                          color: Color(0xFF007A61),
-                          size: 30,
+                      ],
+                    ),
+                    child: Column(
+                      children: [
+                        Container(
+                          width: 68,
+                          height: 68,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFD0F8EC),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.hourglass_empty,
+                            color: Color(0xFF007A61),
+                            size: 30,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 14),
-                      Text(
-                        context.tr('waitingForPharmacyResponses'),
-                        style: AppTextConstants.subheadingStyle(
-                          context,
-                        ).copyWith(color: AppColors.primary, fontSize: 16),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        context.tr('waitingForPharmacyResponsesDescription'),
-                        textAlign: TextAlign.center,
-                        style: AppTextConstants.bodyStyle(
-                          context,
-                        ).copyWith(color: AppColors.grey, fontSize: 12),
-                      ),
-                    ],
-                  ),
-                )
-              else
-                for (final response in visibleResponses) ...[
-                  _responseCard(context, response),
-                  const SizedBox(height: 10),
-                ],
-            ],
+                        const SizedBox(height: 14),
+                        Text(
+                          context.tr('waitingForPharmacyResponses'),
+                          style: AppTextConstants.subheadingStyle(
+                            context,
+                          ).copyWith(color: AppColors.primary, fontSize: 16),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          context.tr('waitingForPharmacyResponsesDescription'),
+                          textAlign: TextAlign.center,
+                          style: AppTextConstants.bodyStyle(
+                            context,
+                          ).copyWith(color: AppColors.grey, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  for (final response in visibleResponses) ...[
+                    _responseCard(context, response),
+                    const SizedBox(height: 10),
+                  ],
+              ],
+            ),
           ),
         ),
       ),
@@ -549,4 +675,4 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
   }
 }
 
-enum _ResponseFilter { all, available, alternatives }
+enum _ResponseFilter { all, available, unavailable }

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dawak/extensions/context_ext.dart';
 import 'package:dawak/network/api_endpoints.dart';
 import 'package:dawak/network/base_api.dart';
+import 'package:dawak/network/one_signal_service.dart';
 import 'package:dawak/storage/auth_session_storage.dart';
 import 'package:dawak/storage/onboarding_storage.dart';
 import 'package:dawak/views/authentication/login_screen.dart';
@@ -100,10 +101,12 @@ class _SplashScreenState extends State<SplashScreen> {
     }
 
     final hasSeenOnboarding = await OnboardingStorage.hasSeenOnboarding();
+
+    await OneSignalService.requestPermission();
+
     if (!mounted) {
       return;
     }
-
     context.pushReplacement(
       hasSeenOnboarding ? const LoginScreen() : const OnboardingParent(),
     );

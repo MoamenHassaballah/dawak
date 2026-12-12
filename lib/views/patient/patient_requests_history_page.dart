@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:dawak/network/socket_service.dart';
+import 'package:dawak/network/realtime_service.dart';
 import 'package:dawak/storage/auth_session_storage.dart';
 import 'package:dawak/viewmodels/patient_requests_repository.dart';
 import 'package:dawak/views/patient/patient_request_details_page.dart';
@@ -31,11 +31,11 @@ class _PatientRequestsHistoryPageState
     extends State<PatientRequestsHistoryPage> {
   final List<Map<String, dynamic>> _requests = [];
   final ScrollController _scrollController = ScrollController();
-  final StreamController<Map<String, dynamic>> _detailResponseEvents =
-      StreamController<Map<String, dynamic>>.broadcast();
   late final PatientRequestsRepository _requestsRepository;
   late final bool _ownsRequestsRepository;
-  late final StreamSubscription<Map<String, dynamic>> _responseSubscription;
+  late final AuthSessionStorage _sessionStorage;
+  StreamSubscription<Map<String, dynamic>>? _responseSubscription;
+  RealtimeService? _realtimeService;
 
   int _currentPage = 0;
   int _requestGeneration = 0;
@@ -49,16 +49,16 @@ class _PatientRequestsHistoryPageState
   void initState() {
     super.initState();
     _ownsRequestsRepository = widget.requestsRepository == null;
+    _sessionStorage = widget.sessionStorage ?? SecureAuthSessionStorage();
     _requestsRepository =
         widget.requestsRepository ??
-        PatientRequestsRepository(
-          sessionStorage: widget.sessionStorage ?? SecureAuthSessionStorage(),
-        );
+        PatientRequestsRepository(sessionStorage: _sessionStorage);
     _scrollController.addListener(_handleScroll);
-    _responseSubscription =
-        (widget.responseStream ?? SocketService.instance.newResponses).listen(
-          _handleNewResponse,
-        );
+    if (widget.responseStream != null) {
+      _responseSubscription = widget.responseStream!.listen(_handleNewResponse);
+    } else {
+      _initializeRealtime();
+    }
     _loadPage(reset: true);
   }
 
@@ -67,12 +67,71 @@ class _PatientRequestsHistoryPageState
     _scrollController
       ..removeListener(_handleScroll)
       ..dispose();
-    unawaited(_responseSubscription.cancel());
-    unawaited(_detailResponseEvents.close());
+    final responseSubscription = _responseSubscription;
+    if (responseSubscription != null) {
+      unawaited(responseSubscription.cancel());
+    }
+    _realtimeService?.stopListening();
     if (_ownsRequestsRepository) {
       _requestsRepository.dispose();
     }
     super.dispose();
+  }
+
+  Future<void> _initializeRealtime() async {
+    try {
+      final patientId = await _sessionStorage.readUserId();
+      final accessToken = await _sessionStorage.readAccessToken();
+      if (!mounted ||
+          patientId?.trim().isNotEmpty != true ||
+          accessToken?.trim().isNotEmpty != true) {
+        return;
+      }
+
+      final realtimeService = _realtimeService ??= RealtimeService();
+      await realtimeService.listenToRequestsAndResponses(
+        pharmacyId: patientId!,
+        accessToken: accessToken!,
+        onNewRequest: (request) =>
+            _handleRealtimeRequest(request, patientId: patientId),
+        onRequestUpdated: (request) =>
+            _handleRealtimeRequest(request, patientId: patientId),
+        onNewResponse: _handleNewResponse,
+        onResponseUpdated: _handleResponseUpdated,
+      );
+    } catch (error) {
+      debugPrint('Patient requests realtime initialization error: $error');
+    }
+  }
+
+  void _handleRealtimeRequest(
+    Map<String, dynamic> request, {
+    required String patientId,
+  }) {
+    if (!mounted ||
+        request['patient_id']?.toString() != patientId ||
+        request['id'] == null) {
+      return;
+    }
+
+    final requestId = request['id'].toString();
+    final existingIndex = _requests.indexWhere(
+      (item) => item['id']?.toString() == requestId,
+    );
+    final existingResponses = existingIndex >= 0
+        ? _responsesForRequest(_requests[existingIndex])
+        : <Map<String, dynamic>>[];
+    final normalizedRequest = <String, dynamic>{
+      ...request,
+      'responses': existingResponses,
+    };
+    setState(() {
+      if (existingIndex >= 0) {
+        _requests[existingIndex] = normalizedRequest;
+      } else {
+        _requests.insert(0, normalizedRequest);
+      }
+    });
   }
 
   void _handleScroll() {
@@ -138,6 +197,17 @@ class _PatientRequestsHistoryPageState
   }
 
   void _handleNewResponse(Map<String, dynamic> event) {
+    _handleResponseEvent(event, replaceExisting: false);
+  }
+
+  void _handleResponseUpdated(Map<String, dynamic> event) {
+    _handleResponseEvent(event, replaceExisting: true);
+  }
+
+  void _handleResponseEvent(
+    Map<String, dynamic> event, {
+    required bool replaceExisting,
+  }) {
     if (!mounted) {
       return;
     }
@@ -170,17 +240,21 @@ class _PatientRequestsHistoryPageState
     if (request != null) {
       final matchedRequest = request;
       final responses = _responsesForRequest(matchedRequest);
-      if (responses.any(
+      final existingIndex = responses.indexWhere(
         (item) => item['id']?.toString() == normalizedResponse['id'].toString(),
-      )) {
+      );
+      if (existingIndex >= 0 && !replaceExisting) {
         return;
       }
       setState(() {
-        responses.insert(0, normalizedResponse);
+        if (existingIndex >= 0) {
+          responses[existingIndex] = normalizedResponse;
+        } else {
+          responses.insert(0, normalizedResponse);
+        }
         matchedRequest['responses'] = responses;
       });
     }
-    _detailResponseEvents.add(normalizedResponse);
   }
 
   List<Map<String, dynamic>> _responsesForRequest(
@@ -237,7 +311,6 @@ class _PatientRequestsHistoryPageState
         builder: (_) => PatientRequestDetailsPage(
           request: Map<String, dynamic>.from(request),
           responses: _responsesForRequest(request),
-          responseStream: _detailResponseEvents.stream,
         ),
       ),
     );

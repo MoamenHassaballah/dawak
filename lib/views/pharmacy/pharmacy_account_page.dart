@@ -1,5 +1,6 @@
 import 'package:dawak/extensions/context_ext.dart';
 import 'package:dawak/models/pharmacy_profile.dart';
+import 'package:dawak/network/one_signal_service.dart';
 import 'package:dawak/storage/auth_session_storage.dart';
 import 'package:dawak/views/authentication/login_screen.dart';
 import 'package:dawak/views/pharmacy/pharmacy_edit_account_page.dart';
@@ -52,6 +53,7 @@ class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
     setState(() => _isSigningOut = true);
     try {
       await _sessionStorage.clearSession();
+      OneSignalService.logout();
     } on PlatformException {
       if (!mounted) {
         return;

@@ -153,6 +153,7 @@ class AuthViewModel extends ChangeNotifier {
         ApiEndpoints.login,
         body: {'email': email.trim(), 'password': password},
       );
+
       final loginResponse = LoginResponse.fromJson(jsonDecode(response.body));
       final isSuccessfulResponse =
           response.statusCode >= 200 &&

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:dawak/network/socket_service.dart';
+import 'package:dawak/network/realtime_service.dart';
 import 'package:dawak/storage/auth_session_storage.dart';
 import 'package:dawak/viewmodels/pharmacy_viewmodel.dart';
 import 'package:dawak/views/pharmacy/pharmacy_requests_widget.dart';
@@ -34,9 +34,11 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
   late final bool _ownsViewModel;
   late final AuthSessionStorage _sessionStorage;
   late Future<PharmacyProfileResult> _profileFuture;
-  bool _isRetryingSocket = false;
+  final ValueNotifier<bool> _realtimeConnectionStatus = ValueNotifier(false);
+  bool _isRetryingRealtime = false;
   bool _isLoadingRequests = false;
   PharmacyRequestsInsights _insights = const PharmacyRequestsInsights();
+  RealtimeService? _realtimeService;
 
   Widget _topBar() {
     return Container(
@@ -83,7 +85,7 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
 
   Widget _connectionBadge() {
     return ValueListenableBuilder<bool>(
-      valueListenable: SocketService.instance.connectionStatus,
+      valueListenable: _realtimeConnectionStatus,
       builder: (context, isConnected, _) => DecoratedBox(
         decoration: BoxDecoration(
           color: isConnected
@@ -98,7 +100,7 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
             children: [
               Text(
                 context.tr(
-                  isConnected ? 'receivingRequests' : 'socketDisconnected',
+                  isConnected ? 'receivingRequests' : 'realtimeDisconnected',
                 ),
                 style: AppTextConstants.bodyStyle(
                   context,
@@ -113,8 +115,8 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
               if (!isConnected) ...[
                 const SizedBox(width: 4),
                 TextButton.icon(
-                  onPressed: _isRetryingSocket ? null : _initializeSocket,
-                  icon: _isRetryingSocket
+                  onPressed: _isRetryingRealtime ? null : _initializeRealtime,
+                  icon: _isRetryingRealtime
                       ? const SizedBox(
                           width: 14,
                           height: 14,
@@ -350,6 +352,15 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
       return false;
     }
 
+    setState(() {
+      final index = _requests.indexWhere(
+        (request) => request.id == response.request.id,
+      );
+      if (index >= 0) {
+        _requests[index] = _requests[index].copyWith(hasResponded: true);
+      }
+    });
+
     final message = result.message?.trim();
     _showMessage(
       message?.isNotEmpty == true
@@ -386,6 +397,34 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
   }
 
   void _removeRequest(PharmacyRequest request) {
+    unawaited(_cancelRequest(request));
+  }
+
+  Future<void> _cancelRequest(PharmacyRequest request) async {
+    final requestId = int.tryParse(request.id);
+    if (requestId == null) {
+      if (mounted) {
+        _showMessage(context.tr('requestResponseInvalidId'));
+      }
+      return;
+    }
+
+    final result = await _pharmacyViewModel.cancelRequestResponse(
+      requestId: requestId,
+    );
+    if (!mounted) {
+      return;
+    }
+    if (!result.isSuccess) {
+      final message = result.message?.trim();
+      _showMessage(
+        message?.isNotEmpty == true
+            ? message!
+            : context.tr('pharmacyResponseSendFailed'),
+      );
+      return;
+    }
+
     setState(() {
       _requests.removeWhere(
         (existingRequest) => existingRequest.id == request.id,
@@ -408,69 +447,88 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
     _profileFuture = _pharmacyViewModel.getProfile();
     _loadRequests();
     if (widget.requestStream == null) {
-      _initializeSocket();
+      _initializeRealtime();
     }
   }
 
-  Future<void> _initializeSocket() async {
-    if (_isRetryingSocket) {
+  Future<void> _initializeRealtime() async {
+    if (_isRetryingRealtime) {
       return;
     }
-    setState(() => _isRetryingSocket = true);
+    setState(() => _isRetryingRealtime = true);
     try {
+      final pharmacyId = await _sessionStorage.readUserId();
       final accessToken = await _sessionStorage.readAccessToken();
 
-      if (!mounted || accessToken == null || accessToken.isEmpty) {
-        debugPrint('No access token found.');
+      if (!mounted ||
+          pharmacyId?.trim().isNotEmpty != true ||
+          accessToken?.trim().isNotEmpty != true) {
+        _realtimeConnectionStatus.value = false;
         return;
       }
 
-      await SocketService.instance.connect(accessToken);
-
-      if (!mounted) return;
-
-      SocketService.instance.listenForNewRequests((request) {
-        if (!mounted) return;
-
-        final requestId = request['id']?.toString().trim() ?? '';
-        if (requestId.isEmpty) {
-          debugPrint('Received a pharmacy request without an ID.');
-          return;
-        }
-
-        if (_requests.any(
-          (existingRequest) => existingRequest.id == requestId,
-        )) {
-          return;
-        }
-
-        final medicineName = request['name']?.toString().trim() ?? '';
-        final imageUrl = request['image']?.toString().trim() ?? '';
-        setState(() {
-          _requests.insert(
-            0,
-            PharmacyRequest(
-              id: requestId,
-              medicineNameKey: '',
-              detailsKey: '',
-              receivedMinutesAgo: 0,
-              responseMinutesRemaining: 0,
-              availablePharmacies: 0,
-              isNew: true,
-              medicineName: medicineName,
-              imageUrl: imageUrl.isEmpty ? null : imageUrl,
-            ),
-          );
-        });
-      });
+      final realtimeService = _realtimeService ??= RealtimeService(
+        connectionStatus: _realtimeConnectionStatus,
+      );
+      await realtimeService.listenToRequestsAndResponses(
+        pharmacyId: pharmacyId!,
+        accessToken: accessToken!,
+        onNewRequest: _handleRealtimeRequest,
+        onRequestUpdated: _handleRealtimeRequest,
+        onNewResponse: (response) =>
+            _handleRealtimeResponse(response, pharmacyId: pharmacyId),
+        onResponseUpdated: (response) =>
+            _handleRealtimeResponse(response, pharmacyId: pharmacyId),
+      );
     } catch (error) {
-      debugPrint('Socket initialization error: $error');
+      debugPrint('Realtime initialization error: $error');
+      _realtimeConnectionStatus.value = false;
     } finally {
-      _isRetryingSocket = false;
+      _isRetryingRealtime = false;
       if (mounted) {
         setState(() {});
       }
     }
+  }
+
+  void _handleRealtimeRequest(Map<String, dynamic> request) {
+    if (!mounted) {
+      return;
+    }
+    final requestId = request['id']?.toString().trim() ?? '';
+    if (requestId.isEmpty) {
+      return;
+    }
+
+    final status = request['status']?.toString().toLowerCase();
+    final normalizedRequest = PharmacyRequest.fromResponse(request);
+    setState(() {
+      _requests.removeWhere((item) => item.id == requestId);
+      if (status == null || status == 'pending') {
+        _requests.insert(0, normalizedRequest);
+      }
+    });
+  }
+
+  void _handleRealtimeResponse(
+    Map<String, dynamic> response, {
+    required String pharmacyId,
+  }) {
+    final responseData = response['response'] is Map
+        ? Map<String, dynamic>.from(response['response'] as Map)
+        : response;
+    if (!mounted ||
+        responseData['pharmacy_id']?.toString() != pharmacyId ||
+        responseData['request_id'] == null) {
+      return;
+    }
+    final requestId = responseData['request_id'].toString();
+    setState(() {
+      final index = _requests.indexWhere((request) => request.id == requestId);
+      if (index >= 0) {
+        _requests[index] = _requests[index].copyWith(hasResponded: true);
+      }
+    });
   }
 
   @override
@@ -478,7 +536,8 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
     if (_ownsViewModel) {
       _pharmacyViewModel.dispose();
     }
-    SocketService.instance.stopListeningForNewRequests();
+    _realtimeService?.stopListening();
+    _realtimeConnectionStatus.dispose();
     super.dispose();
   }
 
@@ -515,6 +574,7 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
               requestStream: widget.requestStream,
               onSubmitResponse: widget.onSubmitResponse ?? _submitResponse,
               onMarkUnavailable: widget.onMarkUnavailable ?? _removeRequest,
+              unrespondedOnly: true,
             ),
           ],
         ),

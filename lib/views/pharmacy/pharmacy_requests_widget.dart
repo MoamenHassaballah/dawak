@@ -34,6 +34,24 @@ class PharmacyRequest {
   final String? medicineName;
   final String? imageUrl;
 
+  PharmacyRequest copyWith({bool? hasResponded}) {
+    return PharmacyRequest(
+      id: id,
+      medicineNameKey: medicineNameKey,
+      detailsKey: detailsKey,
+      receivedMinutesAgo: receivedMinutesAgo,
+      responseMinutesRemaining: responseMinutesRemaining,
+      availablePharmacies: availablePharmacies,
+      isNew: hasResponded == true ? false : isNew,
+      isCompleted: isCompleted,
+      isAvailable: isAvailable,
+      isResponding: isResponding,
+      hasResponded: hasResponded ?? this.hasResponded,
+      medicineName: medicineName,
+      imageUrl: imageUrl,
+    );
+  }
+
   factory PharmacyRequest.fromResponse(Map<String, dynamic> request) {
     final createdAt = DateTime.tryParse(
       request['created_at']?.toString() ?? '',
@@ -45,8 +63,6 @@ class PharmacyRequest {
     final imageUrl = request['image']?.toString().trim();
     final status = request['status']?.toString().trim();
 
-    debugPrint("ph req data: ${request.toString()}");
-
     return PharmacyRequest(
       id: request['id'].toString(),
       medicineNameKey: '',
@@ -57,7 +73,7 @@ class PharmacyRequest {
       isNew: status == 'pending' && request['has_responded'] != true,
       hasResponded: request['has_responded'] is bool
           ? request['has_responded'] as bool
-          : null,
+          : false,
       medicineName: medicineName?.isEmpty == true ? null : medicineName,
       imageUrl: imageUrl?.isEmpty == true ? null : imageUrl,
     );
@@ -95,6 +111,7 @@ class PharmacyRequestsWidget extends StatefulWidget {
     this.onSubmitResponse,
     this.onMarkUnavailable,
     this.showHeader = true,
+    this.unrespondedOnly = false,
   });
 
   final List<PharmacyRequest> initialRequests;
@@ -102,6 +119,7 @@ class PharmacyRequestsWidget extends StatefulWidget {
   final PharmacyResponseHandler? onSubmitResponse;
   final ValueChanged<PharmacyRequest>? onMarkUnavailable;
   final bool showHeader;
+  final bool unrespondedOnly;
 
   @override
   State<PharmacyRequestsWidget> createState() => _PharmacyRequestsWidgetState();
@@ -112,9 +130,6 @@ class _PharmacyRequestsWidgetState extends State<PharmacyRequestsWidget> {
 
   Future<bool> _submitResponse(PharmacyRequestResponse response) async {
     final didSubmit = await widget.onSubmitResponse?.call(response) ?? false;
-    if (didSubmit && mounted) {
-      setState(() => _dismissedRequestIds.add(response.request.id));
-    }
     return didSubmit;
   }
 
@@ -141,6 +156,7 @@ class _PharmacyRequestsWidgetState extends State<PharmacyRequestsWidget> {
             .where(
               (request) =>
                   !_dismissedRequestIds.contains(request.id) &&
+                  (!widget.unrespondedOnly || request.hasResponded != true) &&
                   seenRequestIds.add(request.id),
             )
             .toList();
