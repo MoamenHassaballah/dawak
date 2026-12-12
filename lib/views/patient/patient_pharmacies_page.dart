@@ -1,15 +1,14 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:dawak/network/api_endpoints.dart';
 import 'package:dawak/network/base_api.dart';
+import 'package:dawak/models/pharmacy_page.dart';
 import 'package:dawak/storage/auth_session_storage.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/views/views_constants/app_text_constants.dart';
 import 'package:dawak/views/widgets/app_text.dart';
 import 'package:dawak/views/widgets/pharmacy_widget.dart';
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -35,7 +34,7 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
 
   final _searchController = TextEditingController();
   final _scrollController = ScrollController();
-  final List<_Pharmacy> _pharmacies = [];
+  final List<PharmacyListItem> _pharmacies = [];
   late final BaseApi _api;
   late final bool _ownsApi;
   late final AuthSessionStorage _sessionStorage;
@@ -124,7 +123,7 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
       }
     });
 
-    late _PharmacyPageResponse pageResponse;
+    late PharmacyPageResponse pageResponse;
     String? errorKey;
     String? accessToken;
     try {
@@ -161,7 +160,7 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
           debugPrint('Could not load pharmacies: HTTP ${response.statusCode}.');
           errorKey = 'pharmaciesLoadFailed';
         } else {
-          pageResponse = _PharmacyPageResponse.fromResponse(response);
+          pageResponse = PharmacyPageResponse.fromResponse(response);
           if (pageResponse.page != page) {
             throw const FormatException(
               'Pharmacy pagination returned an unexpected page.',
@@ -261,6 +260,7 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
           name: pharmacy.name,
           address: pharmacy.address,
           phone: pharmacy.phone,
+          imageUrl: pharmacy.imageUrl,
         );
       },
     );
@@ -323,76 +323,4 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
       ),
     );
   }
-}
-
-class _Pharmacy {
-  const _Pharmacy({required this.id, this.name, this.address, this.phone});
-
-  factory _Pharmacy.fromJson(Object? json) {
-    if (json is! Map<String, dynamic>) {
-      throw const FormatException('Pharmacy entry is invalid.');
-    }
-
-    final id = json['id'];
-    if (id is! String || id.trim().isEmpty) {
-      throw const FormatException('Pharmacy ID is invalid.');
-    }
-
-    return _Pharmacy(
-      id: id,
-      name: _optionalString(json, 'name'),
-      address: _optionalString(json, 'address'),
-      phone: _optionalString(json, 'phone'),
-    );
-  }
-
-  final String id;
-  final String? name;
-  final String? address;
-  final String? phone;
-}
-
-class _PharmacyPageResponse {
-  const _PharmacyPageResponse({
-    required this.pharmacies,
-    required this.page,
-    required this.hasNextPage,
-  });
-
-  factory _PharmacyPageResponse.fromResponse(http.Response response) {
-    final decoded = jsonDecode(response.body);
-    if (decoded is! Map<String, dynamic> || decoded['success'] != true) {
-      throw const FormatException('Pharmacy list response is invalid.');
-    }
-
-    final rawPharmacies = decoded['pharmacies'];
-    final pagination = decoded['pagination'];
-    if (rawPharmacies is! List ||
-        pagination is! Map<String, dynamic> ||
-        pagination['page'] is! num ||
-        pagination['hasNextPage'] is! bool) {
-      throw const FormatException('Pharmacy list pagination is invalid.');
-    }
-
-    return _PharmacyPageResponse(
-      pharmacies: rawPharmacies.map(_Pharmacy.fromJson).toList(),
-      page: (pagination['page'] as num).toInt(),
-      hasNextPage: pagination['hasNextPage'] as bool,
-    );
-  }
-
-  final List<_Pharmacy> pharmacies;
-  final int page;
-  final bool hasNextPage;
-}
-
-String? _optionalString(Map<String, dynamic> data, String key) {
-  final value = data[key];
-  if (value == null) {
-    return null;
-  }
-  if (value is! String) {
-    throw FormatException('Pharmacy $key is invalid.');
-  }
-  return value;
 }

@@ -317,10 +317,15 @@ class _PharmacySignupScreenState extends State<PharmacySignupScreen> {
                             Icons.person_outline,
                           ),
                           textInputAction: TextInputAction.next,
-                          validator: (value) =>
-                              value == null || value.trim().isEmpty
-                              ? context.tr('pharmacyNameRequired')
-                              : null,
+                          validator: (value) {
+                            if (value == null || value.trim().isEmpty) {
+                              return context.tr('pharmacyNameRequired');
+                            }
+                            if (value.trim().length <= 5) {
+                              return context.tr('nameMoreThanFive');
+                            }
+                            return null;
+                          },
                           onTapOutside: (_) => FocusScope.of(context).unfocus(),
                         ),
                         const SizedBox(height: 16),
@@ -382,11 +387,11 @@ class _PharmacySignupScreenState extends State<PharmacySignupScreen> {
                             if (value == null || value.isEmpty) {
                               return context.tr('phoneRequired');
                             }
-                            // if (!RegExp(
-                            //   r'^(?:[+0#]2)?0?(10|11|12|15)[0-9]{8}$',
-                            // ).hasMatch(value.trim())) {
-                            //   return context.tr('phoneInvalid');
-                            // }
+                            if (!RegExp(
+                              r'^[0-9]{11}$',
+                            ).hasMatch(value.trim())) {
+                              return context.tr('phoneInvalid');
+                            }
                             return null;
                           },
                           onTapOutside: (_) => FocusScope.of(context).unfocus(),

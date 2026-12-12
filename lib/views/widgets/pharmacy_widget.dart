@@ -4,11 +4,22 @@ import 'package:dawak/views/widgets/app_text.dart';
 import 'package:flutter/material.dart';
 
 class PharmacyWidget extends StatelessWidget {
-  const PharmacyWidget({super.key, this.name, this.address, this.phone});
+  const PharmacyWidget({
+    super.key,
+    this.name,
+    this.address,
+    this.phone,
+    this.imageUrl,
+  });
 
   final String? name;
   final String? address;
   final String? phone;
+  final String? imageUrl;
+
+  Widget _buildFallbackImage() {
+    return Image.asset('assets/icon/logo_shadow.png', fit: BoxFit.contain);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -62,6 +73,7 @@ class PharmacyWidget extends StatelessWidget {
                           context,
                         ).copyWith(fontSize: 16),
                         translate: address == null,
+                        maxLines: 2,
                       ),
                     ),
                   ],
@@ -99,10 +111,13 @@ class PharmacyWidget extends StatelessWidget {
               child: Container(
                 height: 118,
                 color: AppColors.background,
-                child: Image.asset(
-                  "assets/images/pharm_placeholder.png",
-                  fit: BoxFit.cover,
-                ),
+                child: imageUrl?.trim().isNotEmpty == true
+                    ? Image.network(
+                        imageUrl!.trim(),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => _buildFallbackImage(),
+                      )
+                    : _buildFallbackImage(),
               ),
             ),
           ),

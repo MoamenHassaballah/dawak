@@ -19,11 +19,16 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
+  final _formKey = GlobalKey<FormState>();
   final emailController = TextEditingController();
   final passwordController = TextEditingController();
   bool _isSecured = true;
 
   Future<void> _submitLogin() async {
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      return;
+    }
+
     final result = await context.read<AuthViewModel>().login(
       email: emailController.text,
       password: passwordController.text,
@@ -131,90 +136,125 @@ class _LoginScreenState extends State<LoginScreen> {
 
                   const SizedBox(height: 24),
 
-                  TextField(
-                    controller: emailController,
-                    decoration: InputDecoration(
-                      label: AppText(text: "email", color: AppColors.grey),
-                      fillColor: Colors.white,
-                      focusColor: Colors.white,
-                      filled: true,
-                      prefixIcon: Icon(
-                        Icons.email_outlined,
-                        color: AppColors.primary,
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderSide: BorderSide(
-                          width: 1,
-                          color: AppColors.stroke,
-                        ),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderSide: BorderSide(
-                          width: 1,
-                          color: AppColors.primary,
-                        ),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
+                  Form(
+                    key: _formKey,
+                    child: Column(
+                      children: [
+                        TextFormField(
+                          controller: emailController,
+                          decoration: InputDecoration(
+                            label: AppText(
+                              text: "email",
+                              color: AppColors.grey,
+                            ),
+                            fillColor: Colors.white,
+                            focusColor: Colors.white,
+                            filled: true,
+                            prefixIcon: Icon(
+                              Icons.email_outlined,
+                              color: AppColors.primary,
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderSide: BorderSide(
+                                width: 1,
+                                color: AppColors.stroke,
+                              ),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderSide: BorderSide(
+                                width: 1,
+                                color: AppColors.primary,
+                              ),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
 
-                      errorBorder: OutlineInputBorder(
-                        borderSide: BorderSide(
-                          width: 1,
-                          color: Colors.redAccent,
+                            errorBorder: OutlineInputBorder(
+                              borderSide: BorderSide(
+                                width: 1,
+                                color: Colors.redAccent,
+                              ),
+                            ),
+                          ),
+                          keyboardType: TextInputType.emailAddress,
+                          validator: (value) {
+                            final email = value?.trim() ?? '';
+                            if (email.isEmpty) {
+                              return context.tr('emailRequired');
+                            }
+                            if (!RegExp(
+                              r"^[\w-.]+@([\w-]+\.)+[\w-]{2,}$",
+                            ).hasMatch(email)) {
+                              return context.tr('emailInvalid');
+                            }
+                            return null;
+                          },
+                          onTapOutside: (_) => FocusScope.of(context).unfocus(),
                         ),
-                      ),
+
+                        const SizedBox(height: 16),
+                        TextFormField(
+                          controller: passwordController,
+                          obscureText: _isSecured,
+                          decoration: InputDecoration(
+                            fillColor: Colors.white,
+                            focusColor: Colors.white,
+                            filled: true,
+                            label: AppText(
+                              text: "password",
+                              color: AppColors.grey,
+                            ),
+                            prefixIcon: Icon(
+                              Icons.lock_outline,
+                              color: AppColors.primary,
+                            ),
+                            suffixIcon: IconButton(
+                              onPressed: () {
+                                setState(() {
+                                  _isSecured = !_isSecured;
+                                });
+                              },
+                              icon: Icon(
+                                _isSecured
+                                    ? Icons.visibility_outlined
+                                    : Icons.visibility_off_outlined,
+                              ),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderSide: BorderSide(
+                                width: 1,
+                                color: AppColors.stroke,
+                              ),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderSide: BorderSide(
+                                width: 1,
+                                color: AppColors.primary,
+                              ),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+
+                            errorBorder: OutlineInputBorder(
+                              borderSide: BorderSide(
+                                width: 1,
+                                color: Colors.redAccent,
+                              ),
+                            ),
+                          ),
+                          validator: (value) {
+                            if (value == null || value.trim().isEmpty) {
+                              return context.tr('passwordRequired');
+                            }
+                            if (value.length < 8) {
+                              return context.tr('passwordTooShort');
+                            }
+                            return null;
+                          },
+                          onTapOutside: (_) => FocusScope.of(context).unfocus(),
+                        ),
+                      ],
                     ),
-                    onTapOutside: (event) => FocusScope.of(context).unfocus(),
-                  ),
-
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: passwordController,
-                    obscureText: _isSecured,
-                    decoration: InputDecoration(
-                      fillColor: Colors.white,
-                      focusColor: Colors.white,
-                      filled: true,
-                      label: AppText(text: "password", color: AppColors.grey),
-                      prefixIcon: Icon(
-                        Icons.lock_outline,
-                        color: AppColors.primary,
-                      ),
-                      suffixIcon: IconButton(
-                        onPressed: () {
-                          setState(() {
-                            _isSecured = !_isSecured;
-                          });
-                        },
-                        icon: Icon(
-                          _isSecured
-                              ? Icons.visibility_outlined
-                              : Icons.visibility_off_outlined,
-                        ),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderSide: BorderSide(
-                          width: 1,
-                          color: AppColors.stroke,
-                        ),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderSide: BorderSide(
-                          width: 1,
-                          color: AppColors.primary,
-                        ),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-
-                      errorBorder: OutlineInputBorder(
-                        borderSide: BorderSide(
-                          width: 1,
-                          color: Colors.redAccent,
-                        ),
-                      ),
-                    ),
-                    onTapOutside: (event) => FocusScope.of(context).unfocus(),
                   ),
 
                   const SizedBox(height: 8),

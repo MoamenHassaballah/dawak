@@ -53,6 +53,7 @@
     "createNewAccount": "Create a new account",
     "nameRequired": "Please enter your name",
     "nameTooShort": "Name must be at least 3 characters",
+    "nameMoreThanFive": "Name must be more than 5 characters",
     "emailRequired": "Please enter your email address",
     "emailInvalid": "Please enter a valid email address",
     "phoneRequired": "Please enter your phone number",

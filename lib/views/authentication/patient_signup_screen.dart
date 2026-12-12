@@ -184,9 +184,13 @@ class _PatientSignupScreenState extends State<PatientSignupScreen> {
                           ),
                           keyboardType: .name,
                           validator: (value) {
-                            return value?.isEmpty ?? true
-                                ? context.tr("nameRequired")
-                                : null;
+                            if (value == null || value.trim().isEmpty) {
+                              return context.tr("nameRequired");
+                            }
+                            if (value.trim().length <= 5) {
+                              return context.tr("nameMoreThanFive");
+                            }
+                            return null;
                           },
                           onTapOutside: (event) =>
                               FocusScope.of(context).unfocus(),
@@ -284,7 +288,7 @@ class _PatientSignupScreenState extends State<PatientSignupScreen> {
                             if (value == null || value.isEmpty) {
                               return context.tr("phoneRequired");
                             } else if (!RegExp(
-                              r'^(?:[+0#]2)?0?(10|11|12|15)[0-9]{8}$',
+                              r'^[0-9]{11}$',
                             ).hasMatch(value.trim())) {
                               return context.tr("phoneInvalid");
                             }

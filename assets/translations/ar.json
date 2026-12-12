@@ -53,6 +53,7 @@
     "createNewAccount": "إنشاء حساب جديد",
     "nameRequired": "يرجى إدخال الاسم",
     "nameTooShort": "يجب أن يتكون الاسم من 3 أحرف على الأقل",
+    "nameMoreThanFive": "يجب أن يتكون الاسم من أكثر من 5 أحرف",
     "emailRequired": "يرجى إدخال البريد الإلكتروني",
     "emailInvalid": "يرجى إدخال بريد إلكتروني صحيح",
     "phoneRequired": "يرجى إدخال رقم الهاتف",

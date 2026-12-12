@@ -1,4 +1,5 @@
 import 'package:dawak/views/views_constants/app_text_constants.dart';
+import 'package:dawak/network/base_api.dart';
 import 'package:dawak/views/guest/guest_account_page.dart';
 import 'package:dawak/views/guest/guest_home_page.dart';
 import 'package:dawak/views/guest/guest_pharmacies_page.dart';
@@ -7,7 +8,9 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 
 class GuestMainPage extends StatefulWidget {
-  const GuestMainPage({super.key});
+  const GuestMainPage({super.key, this.api});
+
+  final BaseApi? api;
 
   @override
   State<GuestMainPage> createState() => _GuestMainPageState();
@@ -15,10 +18,21 @@ class GuestMainPage extends StatefulWidget {
 
 class _GuestMainPageState extends State<GuestMainPage> {
   int _currentIndex = 0;
-  final screens = [GuestHomePage(), GuestPharmaciesPage(), GuestAccountPage()];
+
+  void _browsePharmacies() {
+    setState(() {
+      _currentIndex = 1;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
+    final screens = [
+      GuestHomePage(onBrowsePharmacies: _browsePharmacies, api: widget.api),
+      GuestPharmaciesPage(api: widget.api),
+      const GuestAccountPage(),
+    ];
+
     return Scaffold(
       appBar: AppBar(
         title: AppText(
