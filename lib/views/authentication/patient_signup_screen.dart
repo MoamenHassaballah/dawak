@@ -1,5 +1,7 @@
 import 'package:dawak/extensions/context_ext.dart';
+import 'package:dawak/models/verify_signup_otp_response.dart';
 import 'package:dawak/views/authentication/login_screen.dart';
+import 'package:dawak/views/authentication/password_recovery_flow.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/views/views_constants/app_text_constants.dart';
 import 'package:dawak/views/widgets/app_text.dart';
@@ -64,11 +66,64 @@ class _PatientSignupScreenState extends State<PatientSignupScreen> {
           TextButton(
             onPressed: () {
               Navigator.of(dialogContext).pop();
-              context.pushAndRemoveUntil(const LoginScreen(), (route) => false);
+              if (result.isSuccess) {
+                _navigateToOtpVerification(_emailController.text.trim());
+              }
             },
             child: Text(context.tr('ok')),
           ),
         ],
+      ),
+    );
+  }
+
+  void _navigateToOtpVerification(String email) {
+    context.push(
+      OtpVerificationScreen<VerifySignupOtpResponse>(
+        email: email,
+        onVerify: (otp) async {
+          final verifyResult = await context
+              .read<AuthViewModel>()
+              .verifySignupOtp(email: email, otp: otp);
+          if (verifyResult.isSuccess && verifyResult.response != null) {
+            return OtpVerificationResult.success(verifyResult.response!);
+          }
+          return OtpVerificationResult.failure(
+            verifyResult.message ??
+                switch (verifyResult.failure) {
+                  VerifySignupOtpFailure.connection =>
+                    context.tr('passwordRecoveryConnectionError'),
+                  VerifySignupOtpFailure.invalidResponse =>
+                    context.tr('passwordRecoveryInvalidResponse'),
+                  _ => context.tr('signupVerificationFailed'),
+                },
+          );
+        },
+        onSuccessCallback: (screenContext, response) async {
+          final successMessage = response.message ??
+              context.tr('signupVerificationSuccessMessage');
+
+          await showDialog<void>(
+            context: screenContext,
+            barrierDismissible: false,
+            builder: (dialogContext) => AlertDialog(
+              title: Text(context.tr('signupVerificationSuccessTitle')),
+              content: Text(successMessage),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    Navigator.of(dialogContext).pop();
+                    screenContext.pushAndRemoveUntil(
+                      const LoginScreen(),
+                      (route) => false,
+                    );
+                  },
+                  child: Text(context.tr('ok')),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }

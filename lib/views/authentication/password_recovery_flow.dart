@@ -190,13 +190,18 @@ class OtpVerificationScreen<T extends Object> extends StatefulWidget {
   const OtpVerificationScreen({
     required this.email,
     required this.onVerify,
-    required this.onSuccess,
+    this.onSuccess,
+    this.onSuccessCallback,
     super.key,
-  });
+  }) : assert(
+         onSuccess != null || onSuccessCallback != null,
+         'Either onSuccess or onSuccessCallback must be provided.',
+       );
 
   final String email;
   final Future<OtpVerificationResult<T>> Function(String otp) onVerify;
-  final Widget Function(BuildContext context, T data) onSuccess;
+  final Widget Function(BuildContext context, T data)? onSuccess;
+  final Future<void> Function(BuildContext context, T data)? onSuccessCallback;
 
   @override
   State<OtpVerificationScreen<T>> createState() =>
@@ -234,7 +239,11 @@ class _OtpVerificationScreenState<T extends Object>
       return;
     }
 
-    context.push(widget.onSuccess(context, data));
+    if (widget.onSuccessCallback != null) {
+      await widget.onSuccessCallback!(context, data);
+    } else if (widget.onSuccess != null) {
+      context.push(widget.onSuccess!(context, data));
+    }
   }
 
   @override

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:dawak/models/login_response.dart';
+import 'package:dawak/models/verify_signup_otp_response.dart';
 import 'package:dawak/network/api_endpoints.dart';
 import 'package:dawak/network/base_api.dart';
 import 'package:dawak/storage/auth_session_storage.dart';
@@ -34,6 +35,23 @@ class PasswordRecoveryResult {
   final String? message;
   final String? accessToken;
   final PasswordRecoveryFailure? failure;
+}
+
+enum VerifySignupOtpFailure { connection, invalidResponse, unknown }
+
+class VerifySignupOtpResult {
+  const VerifySignupOtpResult.success({this.response, this.message})
+    : isSuccess = true,
+      failure = null;
+
+  const VerifySignupOtpResult.failure(this.failure, {this.message})
+    : isSuccess = false,
+      response = null;
+
+  final bool isSuccess;
+  final VerifySignupOtpResponse? response;
+  final String? message;
+  final VerifySignupOtpFailure? failure;
 }
 
 class SignupResult {
@@ -154,6 +172,58 @@ class AuthViewModel extends ChangeNotifier {
     }
   }
 
+  Future<VerifySignupOtpResult> verifySignupOtp({
+    required String email,
+    required String otp,
+  }) async {
+    if (_isLoading) {
+      return const VerifySignupOtpResult.failure(
+        VerifySignupOtpFailure.unknown,
+      );
+    }
+
+    _isLoading = true;
+    notifyListeners();
+
+    try {
+      final response = await _api.post(
+        ApiEndpoints.verifySignupOtp,
+        body: {'email': email.trim(), 'otp': otp.trim()},
+      );
+
+      final decodedBody = jsonDecode(response.body);
+      final verifyResponse = VerifySignupOtpResponse.fromJson(decodedBody);
+
+      final isSuccessful =
+          response.statusCode >= 200 &&
+          response.statusCode < 300 &&
+          verifyResponse.success;
+
+      if (!isSuccessful) {
+        return VerifySignupOtpResult.failure(
+          VerifySignupOtpFailure.unknown,
+          message: verifyResponse.message,
+        );
+      }
+
+      return VerifySignupOtpResult.success(
+        response: verifyResponse,
+        message: verifyResponse.message,
+      );
+    } on FormatException {
+      return const VerifySignupOtpResult.failure(
+        VerifySignupOtpFailure.invalidResponse,
+      );
+    } on http.ClientException {
+      return const VerifySignupOtpResult.failure(
+        VerifySignupOtpFailure.connection,
+      );
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
   Future<LoginResult> login({
     required String email,
     required String password,
@@ -171,6 +241,7 @@ class AuthViewModel extends ChangeNotifier {
         body: {'email': email.trim(), 'password': password},
       );
 
+      debugPrint("login error: ${response.body.toString()}");
       final loginResponse = LoginResponse.fromJson(jsonDecode(response.body));
       final isSuccessfulResponse =
           response.statusCode >= 200 &&

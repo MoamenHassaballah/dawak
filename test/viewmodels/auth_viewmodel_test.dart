@@ -341,6 +341,75 @@ void main() {
       expect(result.failure, PasswordRecoveryFailure.invalidResponse);
     },
   );
+
+  test(
+    'verifySignupOtp sends email and otp to /auth/verify-signup-otp and returns response model',
+    () async {
+      final client = MockClient((request) async {
+        expect(request.url.path, '/auth/verify-signup-otp');
+        expect(request.method, 'POST');
+        expect(jsonDecode(request.body), {
+          'email': 'patient@example.com',
+          'otp': '123456',
+        });
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'message': 'تم تأكيد البريد الإلكتروني وتفعيل الحساب بنجاح.',
+            'user': {
+              'id': 'user-uuid',
+              'email': 'patient@example.com',
+            },
+            'session': {
+              'access_token': 'ACCESS_TOKEN',
+              'refresh_token': 'REFRESH_TOKEN',
+              'token_type': 'bearer',
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+      final viewModel = AuthViewModel(api: BaseApi(client: client));
+      addTearDown(viewModel.dispose);
+
+      final result = await viewModel.verifySignupOtp(
+        email: ' patient@example.com ',
+        otp: '123456',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.message, 'تم تأكيد البريد الإلكتروني وتفعيل الحساب بنجاح.');
+      expect(result.response?.user?.id, 'user-uuid');
+      expect(result.response?.user?.email, 'patient@example.com');
+      expect(result.response?.session?.accessToken, 'ACCESS_TOKEN');
+      expect(result.response?.session?.refreshToken, 'REFRESH_TOKEN');
+      expect(result.response?.session?.tokenType, 'bearer');
+    },
+  );
+
+  test('verifySignupOtp handles failure response correctly', () async {
+    final client = MockClient((_) async {
+      return http.Response(
+        jsonEncode({
+          'success': false,
+          'message': 'رمز التحقق غير صحيح.',
+        }),
+        400,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+    final viewModel = AuthViewModel(api: BaseApi(client: client));
+    addTearDown(viewModel.dispose);
+
+    final result = await viewModel.verifySignupOtp(
+      email: 'patient@example.com',
+      otp: '000000',
+    );
+
+    expect(result.isSuccess, isFalse);
+    expect(result.message, 'رمز التحقق غير صحيح.');
+  });
 }
 
 class _MemoryAuthSessionStorage implements AuthSessionStorage {
