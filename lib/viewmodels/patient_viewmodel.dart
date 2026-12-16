@@ -149,7 +149,11 @@ class PatientViewModel extends ChangeNotifier {
               imageBytes: imageBytes,
               contentType: imageContentType,
             );
-      final requestData = <String, dynamic>{'name': name.trim()};
+      final requestData = <String, dynamic>{};
+      final trimmedName = name.trim();
+      if (trimmedName.isNotEmpty) {
+        requestData['name'] = trimmedName;
+      }
       if (imageUrl != null) {
         requestData['image'] = imageUrl;
       }

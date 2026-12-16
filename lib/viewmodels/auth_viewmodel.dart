@@ -19,6 +19,23 @@ enum LoginFailure {
   unknown,
 }
 
+enum PasswordRecoveryFailure { connection, invalidResponse, unknown }
+
+class PasswordRecoveryResult {
+  const PasswordRecoveryResult.success({this.message, this.accessToken})
+    : isSuccess = true,
+      failure = null;
+
+  const PasswordRecoveryResult.failure(this.failure, {this.message})
+    : isSuccess = false,
+      accessToken = null;
+
+  final bool isSuccess;
+  final String? message;
+  final String? accessToken;
+  final PasswordRecoveryFailure? failure;
+}
+
 class SignupResult {
   const SignupResult.success(this.message) : isSuccess = true, failure = null;
 
@@ -198,6 +215,106 @@ class AuthViewModel extends ChangeNotifier {
       return const LoginResult.failure(LoginFailure.invalidResponse);
     } on http.ClientException {
       return const LoginResult.failure(LoginFailure.connection);
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<PasswordRecoveryResult> requestPasswordReset({required String email}) {
+    debugPrint("requestPasswordReset: $email");
+    return _passwordRecoveryRequest(ApiEndpoints.forgetPassword, {
+      'email': email.trim(),
+    });
+  }
+
+  Future<PasswordRecoveryResult> verifyPasswordResetOtp({
+    required String email,
+    required String otp,
+  }) {
+    return _passwordRecoveryRequest(ApiEndpoints.verifyOtp, {
+      'email': email.trim(),
+      'otp': otp,
+    }, requiresAccessToken: true);
+  }
+
+  Future<PasswordRecoveryResult> resetPassword({
+    required String accessToken,
+    required String newPassword,
+    required String confirmPassword,
+  }) {
+    return _passwordRecoveryRequest(ApiEndpoints.resetPassword, {
+      'access_token': accessToken,
+      'new_password': newPassword,
+      'confirm_password': confirmPassword,
+    });
+  }
+
+  Future<PasswordRecoveryResult> _passwordRecoveryRequest(
+    String endpoint,
+    Map<String, String> body, {
+    bool requiresAccessToken = false,
+  }) async {
+    if (_isLoading) {
+      return const PasswordRecoveryResult.failure(
+        PasswordRecoveryFailure.unknown,
+      );
+    }
+
+    _isLoading = true;
+    notifyListeners();
+
+    try {
+      final response = await _api.post(endpoint, body: body);
+      debugPrint("_passwordRecoveryRequest: ${response.body.toString()}");
+      final decodedBody = jsonDecode(response.body);
+      if (decodedBody is! Map<String, dynamic>) {
+        return const PasswordRecoveryResult.failure(
+          PasswordRecoveryFailure.invalidResponse,
+        );
+      }
+
+      final message = decodedBody['message'];
+      final responseMessage = message is String && message.trim().isNotEmpty
+          ? message
+          : null;
+      final isSuccessfulResponse =
+          response.statusCode >= 200 &&
+          response.statusCode < 300 &&
+          decodedBody['success'] == true;
+      if (!isSuccessfulResponse) {
+        return PasswordRecoveryResult.failure(
+          PasswordRecoveryFailure.unknown,
+          message: responseMessage,
+        );
+      }
+
+      String? accessToken;
+      if (requiresAccessToken) {
+        final session = decodedBody['session'];
+        if (session is! Map<String, dynamic> ||
+            session['access_token'] is! String ||
+            (session['access_token'] as String).isEmpty) {
+          return PasswordRecoveryResult.failure(
+            PasswordRecoveryFailure.invalidResponse,
+            message: responseMessage,
+          );
+        }
+        accessToken = session['access_token'] as String;
+      }
+
+      return PasswordRecoveryResult.success(
+        message: responseMessage,
+        accessToken: accessToken,
+      );
+    } on FormatException {
+      return const PasswordRecoveryResult.failure(
+        PasswordRecoveryFailure.invalidResponse,
+      );
+    } on http.ClientException {
+      return const PasswordRecoveryResult.failure(
+        PasswordRecoveryFailure.connection,
+      );
     } finally {
       _isLoading = false;
       notifyListeners();

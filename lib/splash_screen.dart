@@ -58,6 +58,7 @@ class _SplashScreenState extends State<SplashScreen> {
 
     if (hasSessionData && !hasCompleteSession) {
       await sessionStorage.clearSession();
+      await OneSignalService.logout();
       if (mounted) {
         context.pushReplacement(const LoginScreen());
       }
@@ -67,6 +68,7 @@ class _SplashScreenState extends State<SplashScreen> {
     if (hasCompleteSession) {
       if (userType != 'patient' && userType != 'pharmacy') {
         await sessionStorage.clearSession();
+        await OneSignalService.logout();
         if (mounted) {
           context.pushReplacement(const LoginScreen());
         }
@@ -85,6 +87,7 @@ class _SplashScreenState extends State<SplashScreen> {
       setState(() => _isValidatingToken = false);
       if (isTokenValid == false) {
         await sessionStorage.clearSession();
+        await OneSignalService.logout();
         if (mounted) {
           context.pushReplacement(const LoginScreen());
         }

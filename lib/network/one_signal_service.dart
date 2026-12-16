@@ -5,6 +5,8 @@ class OneSignalService {
   static const String _appId = 'a302c60e-dae9-43e9-9c92-df5ed899b2ce';
 
   static bool _initialized = false;
+  static bool _isOnHomePage = false;
+  static final ValueNotifier<int> notificationClickVersion = ValueNotifier(0);
 
   static Future<void> initialize() async {
     if (_initialized) return;
@@ -20,10 +22,21 @@ class OneSignalService {
     debugPrint('OneSignal initialized successfully.');
   }
 
+  static void setHomePageVisibility(bool isVisible) {
+    _isOnHomePage = isVisible;
+  }
+
   static void _setupNotificationListeners() {
     // Notification received while app is open.
     OneSignal.Notifications.addForegroundWillDisplayListener((event) {
       final notification = event.notification;
+      // Suppress notifications on the Home Page.
+      if (_isOnHomePage) {
+        event.preventDefault();
+
+        debugPrint('Notification suppressed on Home Page.');
+        return;
+      }
 
       debugPrint('Foreground notification: ${notification.title}');
 
@@ -39,6 +52,7 @@ class OneSignalService {
       final notification = event.notification;
       final data = notification.additionalData ?? {};
 
+      notificationClickVersion.value++;
       debugPrint('Notification clicked.');
       debugPrint('Title: ${notification.title}');
       debugPrint('Additional data: $data');
@@ -90,6 +104,7 @@ class OneSignalService {
 
   // Unlink the device when the user logs out.
   static Future<void> logout() async {
+    _isOnHomePage = false;
     if (!_initialized) return;
 
     await OneSignal.logout();

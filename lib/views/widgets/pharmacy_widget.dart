@@ -10,12 +10,16 @@ class PharmacyWidget extends StatelessWidget {
     this.address,
     this.phone,
     this.imageUrl,
+    this.onAddressTap,
+    this.onPhoneTap,
   });
 
   final String? name;
   final String? address;
   final String? phone;
   final String? imageUrl;
+  final VoidCallback? onAddressTap;
+  final VoidCallback? onPhoneTap;
 
   Widget _buildFallbackImage() {
     return Image.asset('assets/icon/logo_shadow.png', fit: BoxFit.contain);
@@ -56,27 +60,33 @@ class PharmacyWidget extends StatelessWidget {
                   translate: name == null,
                 ),
                 const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.start,
-                  crossAxisAlignment: .center,
-                  children: [
-                    Icon(
-                      Icons.location_on_outlined,
-                      color: AppColors.accent,
-                      size: 20,
-                    ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: AppText(
-                        text: address ?? "samplePharmacyAddress",
-                        style: AppTextConstants.bodyStyle(
-                          context,
-                        ).copyWith(fontSize: 16),
-                        translate: address == null,
-                        maxLines: 2,
+                InkWell(
+                  onTap: onAddressTap,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.start,
+                    crossAxisAlignment: .center,
+                    children: [
+                      Icon(
+                        Icons.location_on_outlined,
+                        color: AppColors.accent,
+                        size: 20,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: AppText(
+                          text: address ?? "samplePharmacyAddress",
+                          style: AppTextConstants.bodyStyle(
+                            context,
+                          ).copyWith(fontSize: 16),
+                          color: onAddressTap == null
+                              ? AppColors.grey
+                              : AppColors.primary,
+                          translate: address == null,
+                          maxLines: 2,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Row(
@@ -90,13 +100,19 @@ class PharmacyWidget extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: AppText(
-                        text: phone ?? "01000000000",
-                        translate: false,
-                        maxLines: 1,
-                        style: AppTextConstants.bodyStyle(
-                          context,
-                        ).copyWith(fontSize: 16),
+                      child: InkWell(
+                        onTap: onPhoneTap,
+                        child: AppText(
+                          text: phone ?? "01000000000",
+                          translate: false,
+                          maxLines: 1,
+                          style: AppTextConstants.bodyStyle(
+                            context,
+                          ).copyWith(fontSize: 16),
+                          color: onPhoneTap == null
+                              ? AppColors.grey
+                              : AppColors.primary,
+                        ),
                       ),
                     ),
                   ],

@@ -9,6 +9,8 @@ class PharmacyListItem {
     this.address,
     this.phone,
     this.imageUrl,
+    this.latitude,
+    this.longitude,
   });
 
   factory PharmacyListItem.fromJson(Object? json) {
@@ -27,6 +29,8 @@ class PharmacyListItem {
       address: _optionalString(json, 'address'),
       phone: _optionalString(json, 'phone'),
       imageUrl: _optionalString(json, 'image'),
+      latitude: _optionalDouble(json, 'latitude'),
+      longitude: _optionalDouble(json, 'longitude'),
     );
   }
 
@@ -35,6 +39,8 @@ class PharmacyListItem {
   final String? address;
   final String? phone;
   final String? imageUrl;
+  final double? latitude;
+  final double? longitude;
 }
 
 class PharmacyPageResponse {
@@ -80,4 +86,15 @@ String? _optionalString(Map<String, dynamic> data, String key) {
     throw FormatException('Pharmacy $key is invalid.');
   }
   return value;
+}
+
+double? _optionalDouble(Map<String, dynamic> data, String key) {
+  final value = data[key];
+  if (value == null) {
+    return null;
+  }
+  if (value is! num) {
+    throw FormatException('Pharmacy $key is invalid.');
+  }
+  return value.toDouble();
 }

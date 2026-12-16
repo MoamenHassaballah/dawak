@@ -1,5 +1,7 @@
 import 'package:dawak/extensions/context_ext.dart';
 import 'package:dawak/viewmodels/auth_viewmodel.dart';
+import 'package:dawak/views/authentication/password_recovery_flow.dart';
+import 'package:dawak/views/authentication/reset_password_screen.dart';
 import 'package:dawak/views/authentication/signup_account_selection.dart';
 import 'package:dawak/views/guest/guest_main_page.dart';
 import 'package:dawak/views/pharmacy/pharmacy_home_page.dart';
@@ -23,6 +25,56 @@ class _LoginScreenState extends State<LoginScreen> {
   final emailController = TextEditingController();
   final passwordController = TextEditingController();
   bool _isSecured = true;
+
+  Future<void> _openForgotPassword() async {
+    final email = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const ForgotPasswordSheet(),
+    );
+    if (!mounted || email == null) {
+      return;
+    }
+
+    context.push(
+      OtpVerificationScreen<String>(
+        email: email,
+        onVerify: (otp) async {
+          final result = await context
+              .read<AuthViewModel>()
+              .verifyPasswordResetOtp(email: email, otp: otp);
+          if (result.isSuccess && result.accessToken != null) {
+            return OtpVerificationResult.success(result.accessToken!);
+          }
+          return OtpVerificationResult.failure(
+            _recoveryErrorMessage(result, 'passwordRecoveryFailed'),
+          );
+        },
+        onSuccess: (_, accessToken) => ResetPasswordScreen(
+          accessToken: accessToken,
+          onPasswordReset: () {
+            context.pushAndRemoveUntil(const LoginScreen(), (_) => false);
+          },
+        ),
+      ),
+    );
+  }
+
+  String _recoveryErrorMessage(
+    PasswordRecoveryResult result,
+    String fallbackKey,
+  ) {
+    if (result.message != null) {
+      return result.message!;
+    }
+    return context.tr(switch (result.failure) {
+      PasswordRecoveryFailure.connection => 'passwordRecoveryConnectionError',
+      PasswordRecoveryFailure.invalidResponse =>
+        'passwordRecoveryInvalidResponse',
+      _ => fallbackKey,
+    });
+  }
 
   Future<void> _submitLogin() async {
     if (!(_formKey.currentState?.validate() ?? false)) {
@@ -260,7 +312,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 8),
 
                   TextButton(
-                    onPressed: () {},
+                    onPressed: _openForgotPassword,
                     style: TextButton.styleFrom(alignment: .centerEnd),
                     child: AppText(text: "forgotPassword"),
                   ),

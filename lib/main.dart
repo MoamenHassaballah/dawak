@@ -1,4 +1,5 @@
 import 'package:dawak/network/one_signal_service.dart';
+import 'package:dawak/navigation/app_route_observer.dart';
 import 'package:dawak/splash_screen.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/viewmodels/auth_viewmodel.dart';
@@ -46,6 +47,7 @@ class MyApp extends StatelessWidget {
       create: (_) => AuthViewModel(),
       child: MaterialApp(
         title: 'Flutter Demo',
+        navigatorObservers: [appRouteObserver],
         theme: ThemeData(
           // This is the theme of your application.
           //

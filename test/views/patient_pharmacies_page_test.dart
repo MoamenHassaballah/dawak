@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'package:dawak/network/base_api.dart';
 import 'package:dawak/storage/auth_session_storage.dart';
 import 'package:dawak/views/patient/patient_pharmacies_page.dart';
+import 'package:dawak/views/widgets/app_text.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -20,6 +22,23 @@ void main() {
   testWidgets('loads all pharmacies and paginates at the bottom', (
     tester,
   ) async {
+    const urlLauncherChannel = MethodChannel('plugins.flutter.io/url_launcher');
+    final launchedUrls = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(urlLauncherChannel, (call) async {
+          if (call.method == 'launch') {
+            launchedUrls.add(
+              (call.arguments as Map<Object?, Object?>)['url']! as String,
+            );
+            return true;
+          }
+          return false;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(urlLauncherChannel, null),
+    );
+
     final requests = <Uri>[];
     final api = BaseApi(
       client: MockClient((request) async {
@@ -92,6 +111,36 @@ void main() {
     expect(requests.first.queryParameters, {'page': '1', 'limit': '20'});
     expect(find.text('Pharmacy 0'), findsOneWidget);
 
+    await tester.tap(find.text('Assiut, Egypt').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Open maps?'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(AppText),
+      ),
+      findsNWidgets(4),
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(launchedUrls, isEmpty);
+
+    await tester.tap(find.text('Assiut, Egypt').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open maps').last);
+    await tester.pumpAndSettle();
+    expect(
+      Uri.parse(launchedUrls.single).queryParameters['query'],
+      '30.123,31.456',
+    );
+
+    await tester.tap(find.text('+201012345678').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Call this pharmacy?'), findsOneWidget);
+    await tester.tap(find.text('Call'));
+    await tester.pumpAndSettle();
+    expect(launchedUrls.last, 'tel:+201012345678');
+
     await tester.drag(find.byType(ListView), const Offset(0, -10000));
     await tester.pumpAndSettle();
 
@@ -117,6 +166,8 @@ Map<String, dynamic> _pharmacy(String id, String name) => {
   'name': name,
   'address': 'Assiut, Egypt',
   'phone': '+201012345678',
+  'latitude': 30.123,
+  'longitude': 31.456,
 };
 
 class _MemoryAuthSessionStorage implements AuthSessionStorage {

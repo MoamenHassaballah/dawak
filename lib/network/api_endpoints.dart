@@ -17,6 +17,9 @@ class ApiEndpoints {
   static final patientSignup = "/auth/patient/signup";
   static final pharmacySignup = "/auth/pharmacy/signup";
   static final login = "/auth/login";
+  static final forgetPassword = "/auth/forget-password";
+  static final verifyOtp = "/auth/verify-otp";
+  static final resetPassword = "/auth/reset-password";
   static final patientProfile = "/patient/profile";
   static final patientProfileEmail = "/patient/profile/email";
   static final patientProfilePassword = "/patient/profile/password";

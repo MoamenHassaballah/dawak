@@ -1,13 +1,18 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dawak/navigation/app_route_observer.dart';
+import 'package:dawak/network/one_signal_service.dart';
 import 'package:dawak/network/realtime_service.dart';
 import 'package:dawak/storage/auth_session_storage.dart';
 import 'package:dawak/viewmodels/patient_viewmodel.dart';
 import 'package:dawak/viewmodels/patient_requests_repository.dart';
+import 'package:dawak/views/patient/patient_pharmacies_page.dart';
 import 'package:dawak/views/patient/patient_request_details_page.dart';
+import 'package:dawak/views/patient/patient_requests_history_page.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/views/views_constants/app_text_constants.dart';
+import 'package:dawak/views/widgets/app_text.dart';
 import 'package:dawak/views/widgets/patient_request_widget.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
@@ -21,18 +26,23 @@ class PatientRequestPage extends StatefulWidget {
     this.requestsRepository,
     this.responseStream,
     this.sessionStorage,
+    this.onOpenPharmacies,
+    this.onOpenRequestsHistory,
   });
 
   final PatientViewModel? viewModel;
   final PatientRequestsRepository? requestsRepository;
   final Stream<Map<String, dynamic>>? responseStream;
   final AuthSessionStorage? sessionStorage;
+  final VoidCallback? onOpenPharmacies;
+  final VoidCallback? onOpenRequestsHistory;
 
   @override
   State<PatientRequestPage> createState() => _PatientRequestPageState();
 }
 
-class _PatientRequestPageState extends State<PatientRequestPage> {
+class _PatientRequestPageState extends State<PatientRequestPage>
+    with SingleTickerProviderStateMixin, RouteAware, WidgetsBindingObserver {
   late final PatientViewModel _patientViewModel;
   late final bool _ownsViewModel;
   late final PatientRequestsRepository _requestsRepository;
@@ -40,22 +50,44 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
   late Future<PatientProfileResult> _profileFuture;
   late final AuthSessionStorage _sessionStorage;
   final List<Map<String, dynamic>> _requests = [];
+  final ImagePicker _imagePicker = ImagePicker();
+  late final AnimationController _connectedDotController;
+  late final Animation<double> _connectedDotOpacity;
   StreamSubscription<Map<String, dynamic>>? _responseSubscription;
   final ValueNotifier<bool> _realtimeConnectionStatus = ValueNotifier(false);
   bool _isRetryingRealtime = false;
   bool _isLoadingRequests = true;
   int _requestLoadGeneration = 0;
+  int _lastNotificationClickVersion = 0;
   PatientRequestsFailure? _requestLoadFailure;
+  ModalRoute<dynamic>? _observedRoute;
+  bool _isRouteVisible = false;
+  bool _isAppForeground = true;
 
   RealtimeService? _realtimeService;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _lastNotificationClickVersion =
+        OneSignalService.notificationClickVersion.value;
+    OneSignalService.notificationClickVersion.addListener(
+      _handleNotificationClick,
+    );
     _ownsViewModel = widget.viewModel == null;
     _patientViewModel = widget.viewModel ?? PatientViewModel();
     _profileFuture = _patientViewModel.getProfile();
     _sessionStorage = widget.sessionStorage ?? SecureAuthSessionStorage();
+    _connectedDotController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 650),
+      value: 1,
+    );
+    _connectedDotOpacity = Tween<double>(begin: 0.25, end: 1).animate(
+      CurvedAnimation(parent: _connectedDotController, curve: Curves.easeInOut),
+    );
+    _realtimeConnectionStatus.addListener(_updateConnectedDotAnimation);
     _ownsRequestsRepository = widget.requestsRepository == null;
     _requestsRepository =
         widget.requestsRepository ??
@@ -66,6 +98,68 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
     } else {
       _initializeRealtime();
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route == _observedRoute) {
+      return;
+    }
+
+    if (_observedRoute != null) {
+      appRouteObserver.unsubscribe(this);
+    }
+    _observedRoute = route;
+    _isRouteVisible = route?.isCurrent ?? false;
+    if (route != null) {
+      appRouteObserver.subscribe(this, route);
+    }
+    _updateHomePageVisibility();
+  }
+
+  @override
+  void didPush() {
+    _isRouteVisible = true;
+    _updateHomePageVisibility();
+  }
+
+  @override
+  void didPushNext() {
+    _isRouteVisible = false;
+    _updateHomePageVisibility();
+  }
+
+  @override
+  void didPopNext() {
+    _isRouteVisible = true;
+    _updateHomePageVisibility();
+  }
+
+  @override
+  void didPop() {
+    _isRouteVisible = false;
+    _updateHomePageVisibility();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isAppForeground = state == AppLifecycleState.resumed;
+    _updateHomePageVisibility();
+  }
+
+  void _updateHomePageVisibility() {
+    OneSignalService.setHomePageVisibility(_isRouteVisible && _isAppForeground);
+  }
+
+  void _handleNotificationClick() {
+    final clickVersion = OneSignalService.notificationClickVersion.value;
+    if (clickVersion <= _lastNotificationClickVersion) {
+      return;
+    }
+    _lastNotificationClickVersion = clickVersion;
+    unawaited(_loadTodayRequests());
   }
 
   Future<void> _initializeRealtime() async {
@@ -139,6 +233,14 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    OneSignalService.notificationClickVersion.removeListener(
+      _handleNotificationClick,
+    );
+    appRouteObserver.unsubscribe(this);
+    OneSignalService.setHomePageVisibility(false);
+    _realtimeConnectionStatus.removeListener(_updateConnectedDotAnimation);
+    _connectedDotController.dispose();
     if (_ownsViewModel) {
       _patientViewModel.dispose();
     }
@@ -164,6 +266,10 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
     }
 
     final result = await _requestsRepository.getRequests(page: 1, today: true);
+    if (result.failure == PatientRequestsFailure.unauthorized ||
+        result.failure == PatientRequestsFailure.missingSession) {
+      unawaited(OneSignalService.logout());
+    }
     if (!mounted || generation != _requestLoadGeneration) {
       return;
     }
@@ -210,18 +316,97 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
   }
 
   Future<void> _openCreateRequestDialog() async {
+    await _showCreateRequestSheet();
+  }
+
+  Future<void> _openPrescriptionRequest() async {
+    final source = await showDialog<ImageSource>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: AppText(text: 'newPrescription'),
+        content: AppText(text: 'selectPrescriptionImageSource'),
+        actions: [
+          TextButton.icon(
+            onPressed: () => Navigator.of(context).pop(ImageSource.camera),
+            icon: const Icon(Icons.photo_camera_outlined),
+            label: AppText(text: 'takePhoto'),
+          ),
+          TextButton.icon(
+            onPressed: () => Navigator.of(context).pop(ImageSource.gallery),
+            icon: const Icon(Icons.photo_library_outlined),
+            label: AppText(text: 'chooseFromGallery'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: AppText(text: 'cancel'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || source == null) {
+      return;
+    }
+
+    try {
+      final image = await _imagePicker.pickImage(
+        source: source,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        imageQuality: 85,
+        requestFullMetadata: false,
+      );
+      if (image == null) {
+        return;
+      }
+
+      final imageBytes = await image.readAsBytes();
+      if (!mounted) {
+        return;
+      }
+      await _showCreateRequestSheet(
+        imageBytes: imageBytes,
+        imageContentType: image.mimeType,
+      );
+    } on PlatformException {
+      _showImageSelectionError();
+    } on FileSystemException {
+      _showImageSelectionError();
+    }
+  }
+
+  void _showImageSelectionError() {
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(context.tr('profileImagePickFailed'))),
+    );
+  }
+
+  Future<void> _showCreateRequestSheet({
+    Uint8List? imageBytes,
+    String? imageContentType,
+  }) async {
     final result = await showModalBottomSheet<PatientRequestResult>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (context) => _CreateRequestDialog(
-        onCreateRequest: (name, {imageBytes, imageContentType}) =>
-            _patientViewModel.createRequest(
-              name: name,
-              imageBytes: imageBytes,
-              imageContentType: imageContentType,
-            ),
+        initialImageBytes: imageBytes,
+        initialImageContentType: imageContentType,
+        onCreateRequest: (name, {imageBytes, imageContentType}) async {
+          final result = await _patientViewModel.createRequest(
+            name: name,
+            imageBytes: imageBytes,
+            imageContentType: imageContentType,
+          );
+          if (result.failure == PatientProfileFailure.unauthorized ||
+              result.failure == PatientProfileFailure.missingSession) {
+            unawaited(OneSignalService.logout());
+          }
+          return result;
+        },
       ),
     );
     if (!mounted || result == null) {
@@ -244,6 +429,48 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
       SnackBar(
         content: Text(
           message?.isNotEmpty == true ? message! : context.tr('requestCreated'),
+        ),
+      ),
+    );
+  }
+
+  void _updateConnectedDotAnimation() {
+    if (_realtimeConnectionStatus.value) {
+      if (!_connectedDotController.isAnimating) {
+        _connectedDotController.repeat(reverse: true);
+      }
+    } else {
+      _connectedDotController
+        ..stop()
+        ..value = 1;
+    }
+  }
+
+  void _openRequestsHistory() {
+    final onOpenRequestsHistory = widget.onOpenRequestsHistory;
+    if (onOpenRequestsHistory != null) {
+      onOpenRequestsHistory();
+      return;
+    }
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            PatientRequestsHistoryPage(sessionStorage: _sessionStorage),
+      ),
+    );
+  }
+
+  void _openPharmacies() {
+    final onOpenPharmacies = widget.onOpenPharmacies;
+    if (onOpenPharmacies != null) {
+      onOpenPharmacies();
+      return;
+    }
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (context) => PatientPharmaciesPage(
+          onBack: () => Navigator.of(context).pop(),
+          sessionStorage: _sessionStorage,
         ),
       ),
     );
@@ -376,6 +603,7 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
         builder: (_) => PatientRequestDetailsPage(
           request: Map<String, dynamic>.from(request),
           responses: _responsesForRequest(request),
+          responseStream: widget.responseStream,
         ),
       ),
     );
@@ -435,10 +663,13 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
                     builder: (context, isConnected, _) => Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          Icons.circle,
-                          size: 12,
-                          color: isConnected ? Colors.green : Colors.red,
+                        FadeTransition(
+                          opacity: _connectedDotOpacity,
+                          child: Icon(
+                            Icons.circle,
+                            size: 12,
+                            color: isConnected ? Colors.green : Colors.red,
+                          ),
                         ),
                         const SizedBox(width: 6),
                         Text(
@@ -485,11 +716,12 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
               textDirection: .ltr,
               child: Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: _ShortcutCard(
                       icon: Icons.near_me_outlined,
                       title: 'nearestPharmacy',
                       subtitle: 'browseMap',
+                      onTap: _openPharmacies,
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -507,7 +739,7 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
                       title: 'newPrescription',
                       subtitle: 'uploadPrescription',
                       highlighted: true,
-                      onTap: _openCreateRequestDialog,
+                      onTap: _openPrescriptionRequest,
                     ),
                   ),
                 ],
@@ -524,7 +756,7 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
                   ).copyWith(fontSize: 25, color: AppColors.primary),
                 ),
                 TextButton.icon(
-                  onPressed: () {},
+                  onPressed: _openRequestsHistory,
                   icon: const Icon(Icons.arrow_forward_ios_outlined),
                   label: Text(context.tr('viewAllOrders')),
                   iconAlignment: IconAlignment.end,
@@ -593,8 +825,14 @@ class _PatientRequestPageState extends State<PatientRequestPage> {
 }
 
 class _CreateRequestDialog extends StatefulWidget {
-  const _CreateRequestDialog({required this.onCreateRequest});
+  const _CreateRequestDialog({
+    required this.onCreateRequest,
+    this.initialImageBytes,
+    this.initialImageContentType,
+  });
 
+  final Uint8List? initialImageBytes;
+  final String? initialImageContentType;
   final Future<PatientRequestResult> Function(
     String name, {
     Uint8List? imageBytes,
@@ -614,6 +852,13 @@ class _CreateRequestDialogState extends State<_CreateRequestDialog> {
   String? _imageContentType;
   bool _isSubmitting = false;
   String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _imageBytes = widget.initialImageBytes;
+    _imageContentType = widget.initialImageContentType;
+  }
 
   @override
   void dispose() {
@@ -748,7 +993,11 @@ class _CreateRequestDialogState extends State<_CreateRequestDialog> {
                   autofocus: true,
                   textInputAction: TextInputAction.done,
                   decoration: InputDecoration(
-                    labelText: context.tr('medicineName'),
+                    labelText: context.tr(
+                      _imageBytes == null
+                          ? 'medicineName'
+                          : 'medicineNameOptional',
+                    ),
                     prefixIcon: const Icon(Icons.medication_outlined),
                     filled: true,
                     fillColor: AppColors.background,
@@ -756,8 +1005,9 @@ class _CreateRequestDialogState extends State<_CreateRequestDialog> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                  validator: (value) => value == null || value.trim().isEmpty
-                      ? context.tr('medicineNameRequired')
+                  validator: (value) =>
+                      value?.trim().isEmpty != false && _imageBytes == null
+                      ? context.tr('medicineNameOrImageRequired')
                       : null,
                 ),
                 const SizedBox(height: 16),
@@ -790,7 +1040,13 @@ class _CreateRequestDialogState extends State<_CreateRequestDialog> {
                       : Stack(
                           fit: StackFit.expand,
                           children: [
-                            Image.memory(_imageBytes!, fit: BoxFit.cover),
+                            Image.memory(
+                              _imageBytes!,
+                              key: const ValueKey(
+                                'selected-prescription-image',
+                              ),
+                              fit: BoxFit.cover,
+                            ),
                             Positioned(
                               top: 6,
                               right: 6,

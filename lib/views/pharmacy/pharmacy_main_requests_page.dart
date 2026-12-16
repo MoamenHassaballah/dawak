@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:dawak/navigation/app_route_observer.dart';
+import 'package:dawak/network/one_signal_service.dart';
 import 'package:dawak/network/realtime_service.dart';
 import 'package:dawak/storage/auth_session_storage.dart';
 import 'package:dawak/viewmodels/pharmacy_viewmodel.dart';
@@ -28,7 +30,8 @@ class PharmacyMainRequestsPage extends StatefulWidget {
       _PharmacyMainRequestsPageState();
 }
 
-class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
+class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage>
+    with RouteAware, WidgetsBindingObserver {
   final List<PharmacyRequest> _requests = [];
   late final PharmacyViewModel _pharmacyViewModel;
   late final bool _ownsViewModel;
@@ -37,6 +40,11 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
   final ValueNotifier<bool> _realtimeConnectionStatus = ValueNotifier(false);
   bool _isRetryingRealtime = false;
   bool _isLoadingRequests = false;
+  bool _isRequestsRefreshPending = false;
+  int _lastNotificationClickVersion = 0;
+  ModalRoute<dynamic>? _observedRoute;
+  bool _isRouteVisible = false;
+  bool _isAppForeground = true;
   PharmacyRequestsInsights _insights = const PharmacyRequestsInsights();
   RealtimeService? _realtimeService;
 
@@ -339,6 +347,7 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
       amount: response.quantity,
       notes: response.patientNote?.trim() ?? '',
     );
+    _logoutOneSignalIfSessionExpired(result.failure);
     if (!mounted) {
       return false;
     }
@@ -372,6 +381,7 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
 
   Future<void> _loadRequests() async {
     if (_isLoadingRequests) {
+      _isRequestsRefreshPending = true;
       return;
     }
     setState(() => _isLoadingRequests = true);
@@ -380,20 +390,26 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
       return;
     }
     setState(() => _isLoadingRequests = false);
+    _logoutOneSignalIfSessionExpired(result.failure);
+
     if (!result.isSuccess) {
       _showMessage(context.tr('requestsLoadFailed'));
-      return;
+    } else {
+      final loadedRequests = result.requests
+          .map(PharmacyRequest.fromResponse)
+          .toList(growable: false);
+      setState(() {
+        _requests
+          ..clear()
+          ..addAll(loadedRequests);
+        _insights = result.insights;
+      });
     }
 
-    final loadedRequests = result.requests
-        .map(PharmacyRequest.fromResponse)
-        .toList(growable: false);
-    setState(() {
-      _requests
-        ..clear()
-        ..addAll(loadedRequests);
-      _insights = result.insights;
-    });
+    if (_isRequestsRefreshPending) {
+      _isRequestsRefreshPending = false;
+      unawaited(_loadRequests());
+    }
   }
 
   void _removeRequest(PharmacyRequest request) {
@@ -412,6 +428,7 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
     final result = await _pharmacyViewModel.cancelRequestResponse(
       requestId: requestId,
     );
+    _logoutOneSignalIfSessionExpired(result.failure);
     if (!mounted) {
       return;
     }
@@ -432,6 +449,13 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
     });
   }
 
+  void _logoutOneSignalIfSessionExpired(PharmacyProfileFailure? failure) {
+    if (failure == PharmacyProfileFailure.unauthorized ||
+        failure == PharmacyProfileFailure.missingSession) {
+      unawaited(OneSignalService.logout());
+    }
+  }
+
   void _showMessage(String message) {
     ScaffoldMessenger.of(
       context,
@@ -441,6 +465,12 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _lastNotificationClickVersion =
+        OneSignalService.notificationClickVersion.value;
+    OneSignalService.notificationClickVersion.addListener(
+      _handleNotificationClick,
+    );
     _ownsViewModel = widget.viewModel == null;
     _pharmacyViewModel = widget.viewModel ?? PharmacyViewModel();
     _sessionStorage = SecureAuthSessionStorage();
@@ -449,6 +479,68 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
     if (widget.requestStream == null) {
       _initializeRealtime();
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route == _observedRoute) {
+      return;
+    }
+
+    if (_observedRoute != null) {
+      appRouteObserver.unsubscribe(this);
+    }
+    _observedRoute = route;
+    _isRouteVisible = route?.isCurrent ?? false;
+    if (route != null) {
+      appRouteObserver.subscribe(this, route);
+    }
+    _updateHomePageVisibility();
+  }
+
+  @override
+  void didPush() {
+    _isRouteVisible = true;
+    _updateHomePageVisibility();
+  }
+
+  @override
+  void didPushNext() {
+    _isRouteVisible = false;
+    _updateHomePageVisibility();
+  }
+
+  @override
+  void didPopNext() {
+    _isRouteVisible = true;
+    _updateHomePageVisibility();
+  }
+
+  @override
+  void didPop() {
+    _isRouteVisible = false;
+    _updateHomePageVisibility();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isAppForeground = state == AppLifecycleState.resumed;
+    _updateHomePageVisibility();
+  }
+
+  void _updateHomePageVisibility() {
+    OneSignalService.setHomePageVisibility(_isRouteVisible && _isAppForeground);
+  }
+
+  void _handleNotificationClick() {
+    final clickVersion = OneSignalService.notificationClickVersion.value;
+    if (clickVersion <= _lastNotificationClickVersion) {
+      return;
+    }
+    _lastNotificationClickVersion = clickVersion;
+    unawaited(_loadRequests());
   }
 
   Future<void> _initializeRealtime() async {
@@ -533,6 +625,12 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    OneSignalService.notificationClickVersion.removeListener(
+      _handleNotificationClick,
+    );
+    appRouteObserver.unsubscribe(this);
+    OneSignalService.setHomePageVisibility(false);
     if (_ownsViewModel) {
       _pharmacyViewModel.dispose();
     }

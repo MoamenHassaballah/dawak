@@ -53,7 +53,7 @@ class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
     setState(() => _isSigningOut = true);
     try {
       await _sessionStorage.clearSession();
-      OneSignalService.logout();
+      await OneSignalService.logout();
     } on PlatformException {
       if (!mounted) {
         return;
@@ -75,6 +75,11 @@ class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
     var sessionClearFailed = false;
     try {
       await _sessionStorage.clearSession();
+    } on PlatformException {
+      sessionClearFailed = true;
+    }
+    try {
+      await OneSignalService.logout();
     } on PlatformException {
       sessionClearFailed = true;
     }

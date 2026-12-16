@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dawak/network/base_api.dart';
+import 'package:dawak/network/one_signal_service.dart';
 import 'package:dawak/storage/auth_session_storage.dart';
 import 'package:dawak/viewmodels/pharmacy_viewmodel.dart';
 import 'package:dawak/views/pharmacy/pharmacy_main_requests_page.dart';
@@ -33,11 +34,14 @@ void main() {
     final viewModel = PharmacyViewModel(
       api: BaseApi(
         client: MockClient((request) async {
-          expect(request.method, 'GET');
-          expect(request.headers['Authorization'], 'Bearer access-token');
+          expectSync(request.method, 'GET');
+          expectSync(request.headers['Authorization'], 'Bearer access-token');
           if (request.url.path == '/data-lists/pharmacy-requests') {
             requestUris.add(request.url);
-            expect(request.url.queryParameters, {'page': '1', 'limit': '10'});
+            expectSync(request.url.queryParameters, {
+              'page': '1',
+              'limit': '10',
+            });
             return http.Response(
               jsonEncode({
                 'success': true,
@@ -60,7 +64,7 @@ void main() {
               200,
             );
           }
-          expect(request.url.path, '/pharmacy/profile');
+          expectSync(request.url.path, '/pharmacy/profile');
           return http.Response(
             jsonEncode({
               'success': true,
@@ -105,6 +109,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(requestUris, hasLength(1));
+    OneSignalService.notificationClickVersion.value++;
+    await tester.pumpAndSettle();
+    expect(requestUris, hasLength(2));
     expect(find.text('أحدث الطلبات (0 جديدة)'), findsOneWidget);
     expect(find.text('Test Pharmacy'), findsOneWidget);
     expect(find.text('123 Market Street'), findsOneWidget);
@@ -145,7 +152,7 @@ void main() {
 
     await tester.drag(find.byType(SingleChildScrollView), const Offset(0, 300));
     await tester.pumpAndSettle();
-    expect(requestUris, hasLength(2));
+    expect(requestUris, hasLength(3));
 
     requests.add([
       const PharmacyRequest(

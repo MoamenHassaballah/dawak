@@ -26,8 +26,34 @@ class _PatientHomePageState extends State<PatientHomePage> {
   @override
   void initState() {
     super.initState();
+    _lastNotificationClickVersion =
+        OneSignalService.notificationClickVersion.value;
+    OneSignalService.notificationClickVersion.addListener(
+      _handleNotificationClick,
+    );
     _sessionStorage = widget.sessionStorage ?? SecureAuthSessionStorage();
     _connectToOneSignal();
+  }
+
+  int _lastNotificationClickVersion = 0;
+
+  void _handleNotificationClick() {
+    final clickVersion = OneSignalService.notificationClickVersion.value;
+    if (clickVersion <= _lastNotificationClickVersion) {
+      return;
+    }
+    _lastNotificationClickVersion = clickVersion;
+    if (_currentIndex != 0 && mounted) {
+      setState(() => _currentIndex = 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    OneSignalService.notificationClickVersion.removeListener(
+      _handleNotificationClick,
+    );
+    super.dispose();
   }
 
   Future<void> _connectToOneSignal() async {
@@ -48,7 +74,10 @@ class _PatientHomePageState extends State<PatientHomePage> {
       backgroundColor: AppColors.background,
       body: SafeArea(
         child: switch (_currentIndex) {
-          0 => const PatientRequestPage(),
+          0 => PatientRequestPage(
+            onOpenPharmacies: () => setState(() => _currentIndex = 1),
+            onOpenRequestsHistory: () => setState(() => _currentIndex = 2),
+          ),
           1 => PatientPharmaciesPage(
             onBack: () => setState(() => _currentIndex = 0),
           ),

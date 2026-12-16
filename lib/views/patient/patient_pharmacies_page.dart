@@ -12,6 +12,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 
 class PatientPharmaciesPage extends StatefulWidget {
   const PatientPharmaciesPage({
@@ -221,6 +222,98 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
     );
   }
 
+  Future<bool> _confirmExternalAction({
+    required String title,
+    required String message,
+    required String confirmLabel,
+  }) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: AppText(
+          text: title,
+          style: AppTextConstants.headingStyle(context),
+        ),
+        content: AppText(text: message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: AppText(text: 'cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: AppText(text: confirmLabel),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
+  Future<void> _openPharmacyLocation(PharmacyListItem pharmacy) async {
+    final latitude = pharmacy.latitude;
+    final longitude = pharmacy.longitude;
+    if (latitude == null || longitude == null) {
+      return;
+    }
+
+    final confirmed = await _confirmExternalAction(
+      title: 'confirmOpenMapsTitle',
+      message: 'confirmOpenMapsMessage',
+      confirmLabel: 'openMaps',
+    );
+    if (!confirmed || !mounted) {
+      return;
+    }
+
+    final uri = Uri.https('www.google.com', '/maps/search/', {
+      'api': '1',
+      'query': '$latitude,$longitude',
+    });
+    await _launchExternalAction(uri);
+  }
+
+  Future<void> _callPharmacy(PharmacyListItem pharmacy) async {
+    final phone = pharmacy.phone?.trim();
+    if (phone == null || phone.isEmpty) {
+      return;
+    }
+
+    final confirmed = await _confirmExternalAction(
+      title: 'confirmCallPharmacyTitle',
+      message: 'confirmCallPharmacyMessage',
+      confirmLabel: 'callPharmacy',
+    );
+    if (!confirmed || !mounted) {
+      return;
+    }
+
+    await _launchExternalAction(Uri(scheme: 'tel', path: phone));
+  }
+
+  Future<void> _launchExternalAction(Uri uri) async {
+    try {
+      final launched = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched && mounted) {
+        _showExternalActionError();
+      }
+    } on PlatformException catch (error) {
+      debugPrint('Could not launch pharmacy contact action: $error');
+      if (mounted) {
+        _showExternalActionError();
+      }
+    }
+  }
+
+  void _showExternalActionError() {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(context.tr('externalActionFailed'))));
+  }
+
   Widget _buildPharmacyList() {
     if (_isLoadingInitial && _pharmacies.isEmpty) {
       return const Center(child: CircularProgressIndicator());
@@ -261,6 +354,12 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
           address: pharmacy.address,
           phone: pharmacy.phone,
           imageUrl: pharmacy.imageUrl,
+          onAddressTap: pharmacy.latitude != null && pharmacy.longitude != null
+              ? () => unawaited(_openPharmacyLocation(pharmacy))
+              : null,
+          onPhoneTap: pharmacy.phone?.trim().isNotEmpty == true
+              ? () => unawaited(_callPharmacy(pharmacy))
+              : null,
         );
       },
     );

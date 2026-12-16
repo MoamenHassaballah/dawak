@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:dawak/network/one_signal_service.dart';
 import 'package:dawak/storage/auth_session_storage.dart';
 import 'package:dawak/viewmodels/pharmacy_viewmodel.dart';
 import 'package:dawak/views/pharmacy/pharmacy_requests_widget.dart';
@@ -90,6 +93,10 @@ class _PharmacyRequestsHistoryPageState
     });
 
     final result = await _viewModel.getRequests(page: page, limit: 10);
+    if (result.failure == PharmacyProfileFailure.unauthorized ||
+        result.failure == PharmacyProfileFailure.missingSession) {
+      unawaited(OneSignalService.logout());
+    }
     if (!mounted || generation != _requestGeneration) {
       return;
     }

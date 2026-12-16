@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dawak/network/base_api.dart';
+import 'package:dawak/network/one_signal_service.dart';
 import 'package:dawak/storage/auth_session_storage.dart';
 import 'package:dawak/viewmodels/patient_viewmodel.dart';
 import 'package:dawak/viewmodels/patient_requests_repository.dart';
@@ -12,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -29,9 +31,25 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
+    final previousImagePickerPlatform = ImagePickerPlatform.instance;
+    final imagePickerPlatform = _FakeImagePickerPlatform(
+      XFile.fromData(
+        base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j65sAAAAASUVORK5CYII=',
+        ),
+        mimeType: 'image/png',
+      ),
+    );
+    ImagePickerPlatform.instance = imagePickerPlatform;
+    addTearDown(
+      () => ImagePickerPlatform.instance = previousImagePickerPlatform,
+    );
+
     var createRequestCount = 0;
     var todayRequestLoadCount = 0;
-    final responses = StreamController<Map<String, dynamic>>();
+    var pharmaciesNavigationCount = 0;
+    var historyNavigationCount = 0;
+    final responses = StreamController<Map<String, dynamic>>.broadcast();
     addTearDown(responses.close);
     final viewModel = PatientViewModel(
       api: BaseApi(
@@ -106,9 +124,9 @@ void main() {
     final requestsRepository = PatientRequestsRepository(
       api: BaseApi(
         client: MockClient((request) async {
-          expect(request.headers['Authorization'], 'Bearer access-token');
-          expect(request.url.path, '/data-lists/requests');
-          expect(request.url.queryParameters, {
+          expectSync(request.headers['Authorization'], 'Bearer access-token');
+          expectSync(request.url.path, '/data-lists/requests');
+          expectSync(request.url.queryParameters, {
             'today': 'true',
             'page': '1',
             'limit': '20',
@@ -152,6 +170,8 @@ void main() {
                 requestsRepository: requestsRepository,
                 responseStream: responses.stream,
                 sessionStorage: _MemoryAuthSessionStorage(),
+                onOpenPharmacies: () => pharmaciesNavigationCount++,
+                onOpenRequestsHistory: () => historyNavigationCount++,
               ),
             ),
           ),
@@ -160,19 +180,40 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(todayRequestLoadCount, 1);
+    OneSignalService.notificationClickVersion.value++;
+    await tester.pumpAndSettle();
+    expect(todayRequestLoadCount, 2);
+
     expect(find.text('Hello, Updated Patient 👋'), findsOneWidget);
     expect(find.text('Disconnected'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
     expect(find.byType(PatientRequestWidget), findsNothing);
     expect(find.text('No recent requests yet.'), findsOneWidget);
 
+    await tester.tap(find.text('View all'));
+    await tester.pump();
+    expect(historyNavigationCount, 1);
+    await tester.tap(find.text('Nearest pharmacy'));
+    await tester.pump();
+    expect(pharmaciesNavigationCount, 1);
+
     await tester.drag(find.byType(SingleChildScrollView), const Offset(0, 300));
     await tester.pumpAndSettle();
-    expect(todayRequestLoadCount, 2);
+    expect(todayRequestLoadCount, 3);
 
     await tester.tap(find.text('New prescription'));
     await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text('Take photo'));
+    await tester.pumpAndSettle();
+    expect(imagePickerPlatform.lastSource, ImageSource.camera);
     expect(find.byType(BottomSheet), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('selected-prescription-image')),
+      findsOneWidget,
+    );
+    expect(find.text('Medicine name (optional)'), findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
     expect(
       find.descendant(
@@ -181,12 +222,23 @@ void main() {
       ),
       findsNWidgets(2),
     );
+    await tester.tap(find.byTooltip('Remove selected image'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('selected-prescription-image')),
+      findsNothing,
+    );
+    expect(find.text('Medicine name'), findsOneWidget);
     tester.view.viewInsets = const FakeViewPadding(bottom: 350);
     await tester.pumpAndSettle();
     expect(
       tester.getRect(find.byType(TextFormField)).bottom,
       lessThanOrEqualTo(650),
     );
+    await tester.tap(find.text('Create request'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter a medicine name or add an image.'), findsOneWidget);
+    expect(createRequestCount, 0);
     tester.view.viewInsets = const FakeViewPadding(bottom: 0);
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField), 'Panadol');
@@ -270,4 +322,20 @@ class _MemoryAuthSessionStorage implements AuthSessionStorage {
     required String? firstName,
     required String? accountStatus,
   }) async {}
+}
+
+class _FakeImagePickerPlatform extends ImagePickerPlatform {
+  _FakeImagePickerPlatform(this.image);
+
+  final XFile image;
+  ImageSource? lastSource;
+
+  @override
+  Future<XFile?> getImageFromSource({
+    required ImageSource source,
+    ImagePickerOptions options = const ImagePickerOptions(),
+  }) async {
+    lastSource = source;
+    return image;
+  }
 }

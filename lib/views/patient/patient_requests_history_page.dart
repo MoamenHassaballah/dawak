@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:dawak/network/one_signal_service.dart';
 import 'package:dawak/network/realtime_service.dart';
 import 'package:dawak/storage/auth_session_storage.dart';
 import 'package:dawak/viewmodels/patient_requests_repository.dart';
 import 'package:dawak/views/patient/patient_request_details_page.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/views/views_constants/app_text_constants.dart';
+import 'package:dawak/views/widgets/app_text.dart';
 import 'package:dawak/views/widgets/patient_request_widget.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
@@ -166,6 +168,10 @@ class _PatientRequestsHistoryPageState
       page: page,
       today: false,
     );
+    if (result.failure == PatientRequestsFailure.unauthorized ||
+        result.failure == PatientRequestsFailure.missingSession) {
+      unawaited(OneSignalService.logout());
+    }
     if (!mounted || generation != _requestGeneration) {
       return;
     }
@@ -349,8 +355,8 @@ class _PatientRequestsHistoryPageState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            context.tr('requestsHistory'),
+          AppText(
+            text: 'requestsHistory',
             style: AppTextConstants.headingStyle(
               context,
             ).copyWith(fontSize: 24),
