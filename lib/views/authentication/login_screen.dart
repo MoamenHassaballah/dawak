@@ -1,4 +1,6 @@
 import 'package:dawak/extensions/context_ext.dart';
+import 'package:dawak/models/login_response.dart';
+import 'package:dawak/models/verify_signup_otp_response.dart';
 import 'package:dawak/viewmodels/auth_viewmodel.dart';
 import 'package:dawak/views/authentication/password_recovery_flow.dart';
 import 'package:dawak/views/authentication/reset_password_screen.dart';
@@ -51,6 +53,8 @@ class _LoginScreenState extends State<LoginScreen> {
             _recoveryErrorMessage(result, 'passwordRecoveryFailed'),
           );
         },
+        onResend: (email) =>
+            context.read<AuthViewModel>().resendSignupOtp(email: email),
         onSuccess: (_, accessToken) => ResetPasswordScreen(
           accessToken: accessToken,
           onPasswordReset: () {
@@ -74,6 +78,122 @@ class _LoginScreenState extends State<LoginScreen> {
         'passwordRecoveryInvalidResponse',
       _ => fallbackKey,
     });
+  }
+
+  Future<void> _handleInactiveAccount(LoginResponse? response) async {
+    final isPharmacy = response?.userType?.toLowerCase() == 'pharmacy';
+    final needsEmailVerification = response == null || !response.emailVerified;
+    final shouldVerify = !isPharmacy || needsEmailVerification;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: AppText(
+          text: 'accountNotActiveTitle',
+          style: AppTextConstants.subheadingStyle(dialogContext),
+        ),
+        content: AppText(
+          text: shouldVerify
+              ? 'accountEmailVerificationRequired'
+              : 'pharmacyAwaitingAdminConfirmation',
+          style: AppTextConstants.bodyStyle(dialogContext),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: AppText(text: 'cancel'),
+          ),
+          if (shouldVerify)
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: AppText(text: 'verifyEmail'),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+
+    final email = emailController.text.trim();
+    final resendResult = await context.read<AuthViewModel>().resendSignupOtp(
+      email: email,
+    );
+    if (!mounted) return;
+    if (!resendResult.isSuccess) {
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: AppText(
+            text: 'accountVerificationFailed',
+            style: AppTextConstants.subheadingStyle(dialogContext),
+          ),
+          content: AppText(
+            text:
+                resendResult.message ??
+                context.tr(switch (resendResult.failure) {
+                  ResendOtpFailure.connection =>
+                    'passwordRecoveryConnectionError',
+                  ResendOtpFailure.invalidResponse =>
+                    'passwordRecoveryInvalidResponse',
+                  _ => 'resendOtpFailed',
+                }),
+            translate: resendResult.message == null,
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: AppText(text: 'ok'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    context.push(
+      OtpVerificationScreen<VerifySignupOtpResponse>(
+        email: email,
+        onVerify: (otp) async {
+          final fallbackMessage = context.tr('signupVerificationFailed');
+          final verifyResult = await context
+              .read<AuthViewModel>()
+              .verifySignupOtp(email: email, otp: otp);
+          if (verifyResult.isSuccess && verifyResult.response != null) {
+            return OtpVerificationResult.success(verifyResult.response!);
+          }
+          return OtpVerificationResult.failure(
+            verifyResult.message ?? fallbackMessage,
+          );
+        },
+        onResend: (email) =>
+            context.read<AuthViewModel>().resendSignupOtp(email: email),
+        onSuccessCallback: (screenContext, response) async {
+          await showDialog<void>(
+            context: screenContext,
+            barrierDismissible: false,
+            builder: (dialogContext) => AlertDialog(
+              title: AppText(text: 'signupVerificationSuccessTitle'),
+              content: AppText(
+                text:
+                    response.message ??
+                    context.tr('signupVerificationSuccessMessage'),
+                translate: response.message == null,
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    Navigator.of(dialogContext).pop();
+                    screenContext.pushAndRemoveUntil(
+                      const LoginScreen(),
+                      (_) => false,
+                    );
+                  },
+                  child: AppText(text: 'ok'),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _submitLogin() async {
@@ -103,6 +223,12 @@ class _LoginScreenState extends State<LoginScreen> {
           SnackBar(content: Text(context.tr('pharmacyHomeComingSoon'))),
         );
       }
+      return;
+    }
+
+    if (result.failure == LoginFailure.inactiveAccount ||
+        result.failure == LoginFailure.emailNotVerified) {
+      await _handleInactiveAccount(result.response);
       return;
     }
 

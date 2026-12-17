@@ -5,6 +5,7 @@ class LoginResponse {
     this.userId,
     this.userType,
     this.accountStatus,
+    this.emailVerified = false,
     this.firstName,
     this.accessToken,
     this.refreshToken,
@@ -32,6 +33,7 @@ class LoginResponse {
           _accountStatus(user, userMetadata) ??
           _stringValue(json['account_status']) ??
           _stringValue(json['accountStatus']),
+      emailVerified: _emailVerified(user, userMetadata),
       firstName: _firstNameFromMetadata(userMetadata),
       accessToken: session is Map<String, dynamic>
           ? _stringValue(session['access_token'])
@@ -47,9 +49,27 @@ class LoginResponse {
   final String? userId;
   final String? userType;
   final String? accountStatus;
+  final bool emailVerified;
   final String? firstName;
   final String? accessToken;
   final String? refreshToken;
+}
+
+bool _emailVerified(Object? user, Object? metadata) {
+  if (user is Map<String, dynamic>) {
+    final confirmedAt = user['email_confirmed_at'];
+    if (confirmedAt is String && confirmedAt.trim().isNotEmpty) {
+      return true;
+    }
+    if (user['email_verified'] == true) {
+      return true;
+    }
+  }
+  if (metadata is Map<String, dynamic>) {
+    return metadata['email_verified'] == true ||
+        metadata['email_confirmed'] == true;
+  }
+  return false;
 }
 
 String? _stringValue(Object? value) => value is String ? value : null;

@@ -210,7 +210,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byType(TextField), findsNWidgets(3));
+    expect(find.byType(TextField), findsNWidgets(2));
     expect(find.text('رقم الطلب: incoming-request'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('collapse-request-incoming-request')),

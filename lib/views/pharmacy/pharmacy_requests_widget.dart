@@ -1,7 +1,9 @@
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/views/views_constants/app_text_constants.dart';
+import 'package:dawak/views/widgets/app_text.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+//import 'package:timezone/browser.dart' as tz;
 
 class PharmacyRequest {
   const PharmacyRequest({
@@ -11,6 +13,7 @@ class PharmacyRequest {
     required this.receivedMinutesAgo,
     required this.responseMinutesRemaining,
     required this.availablePharmacies,
+    required this.createdAt,
     this.isNew = false,
     this.isCompleted = false,
     this.isAvailable = false,
@@ -33,6 +36,7 @@ class PharmacyRequest {
   final bool? hasResponded;
   final String? medicineName;
   final String? imageUrl;
+  final String createdAt;
 
   PharmacyRequest copyWith({bool? hasResponded}) {
     return PharmacyRequest(
@@ -49,16 +53,29 @@ class PharmacyRequest {
       hasResponded: hasResponded ?? this.hasResponded,
       medicineName: medicineName,
       imageUrl: imageUrl,
+      createdAt: createdAt,
     );
   }
 
   factory PharmacyRequest.fromResponse(Map<String, dynamic> request) {
-    final createdAt = DateTime.tryParse(
+    // final createdAtUTC =
+    //     DateTime.tryParse(request['created_at']?.toString() ?? '') ??
+    //     DateTime.now().toUtc();
+
+    final parsedDate = DateTime.tryParse(
       request['created_at']?.toString() ?? '',
     );
-    final receivedMinutesAgo = createdAt == null
-        ? 0
-        : DateTime.now().difference(createdAt).inMinutes.clamp(0, 999999);
+
+    final cairoTime = (parsedDate ?? DateTime.now().toUtc()).toUtc().add(
+      const Duration(hours: 2),
+    );
+
+    final createdAt = DateFormat('MMM dd, yyyy hh:mm a').format(cairoTime);
+
+    final receivedMinutesAgo = DateTime.now()
+        .difference(cairoTime)
+        .inMinutes
+        .clamp(0, 999999);
     final medicineName = request['name']?.toString().trim();
     final imageUrl = request['image']?.toString().trim();
     final status = request['status']?.toString().trim();
@@ -76,6 +93,7 @@ class PharmacyRequest {
           : false,
       medicineName: medicineName?.isEmpty == true ? null : medicineName,
       imageUrl: imageUrl?.isEmpty == true ? null : imageUrl,
+      createdAt: createdAt,
     );
   }
 
@@ -112,6 +130,7 @@ class PharmacyRequestsWidget extends StatefulWidget {
     this.onMarkUnavailable,
     this.showHeader = true,
     this.unrespondedOnly = false,
+    this.onHistoryTap,
   });
 
   final List<PharmacyRequest> initialRequests;
@@ -120,6 +139,7 @@ class PharmacyRequestsWidget extends StatefulWidget {
   final ValueChanged<PharmacyRequest>? onMarkUnavailable;
   final bool showHeader;
   final bool unrespondedOnly;
+  final VoidCallback? onHistoryTap;
 
   @override
   State<PharmacyRequestsWidget> createState() => _PharmacyRequestsWidgetState();
@@ -182,10 +202,10 @@ class _PharmacyRequestsWidgetState extends State<PharmacyRequestsWidget> {
                         ).copyWith(color: AppColors.primary, fontSize: 19),
                       ),
                     ),
-                    if (newCount > 0) ...[
-                      const SizedBox(width: 8),
-                      Icon(Icons.circle, color: Colors.red.shade700, size: 12),
-                    ],
+                    InkWell(
+                      onTap: widget.onHistoryTap,
+                      child: Icon(Icons.arrow_forward_ios_outlined),
+                    ),
                   ],
                 ),
               ),
@@ -254,7 +274,6 @@ class _RequestStatusRow extends StatelessWidget {
         ? Colors.red.shade700
         : AppColors.accent2;
     return Row(
-      textDirection: .ltr,
       children: [
         _StatusBadge(
           label: context.tr(
@@ -272,24 +291,24 @@ class _RequestStatusRow extends StatelessWidget {
               : Icons.circle,
         ),
         const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            context.tr(
-              request.isAvailable
-                  ? 'requestAvailable'
-                  : 'requestNotAvailableYet',
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.end,
-            style: AppTextConstants.bodyStyle(context).copyWith(
-              color: request.isAvailable
-                  ? AppColors.accent2
-                  : Colors.red.shade700,
-              fontSize: 12,
-            ),
-          ),
-        ),
+        // Expanded(
+        //   child: Text(
+        //     context.tr(
+        //       request.isAvailable
+        //           ? 'requestAvailable'
+        //           : 'requestNotAvailableYet',
+        //     ),
+        //     maxLines: 1,
+        //     overflow: TextOverflow.ellipsis,
+        //     textAlign: TextAlign.end,
+        //     style: AppTextConstants.bodyStyle(context).copyWith(
+        //       color: request.isAvailable
+        //           ? AppColors.accent2
+        //           : Colors.red.shade700,
+        //       fontSize: 12,
+        //     ),
+        //   ),
+        // ),
       ],
     );
   }
@@ -341,6 +360,7 @@ class _RequestTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisAlignment: .start,
       children: [
         Text(
           request.medicineName == null && request.medicineNameKey.isEmpty
@@ -350,23 +370,24 @@ class _RequestTitle extends StatelessWidget {
               : request.medicineName!.isEmpty
               ? context.tr('notProvided')
               : request.medicineName!,
-          textAlign: TextAlign.end,
+          textAlign: TextAlign.start,
           style: AppTextConstants.subheadingStyle(
             context,
           ).copyWith(color: AppColors.primary, fontSize: 17),
         ),
         const SizedBox(height: 8),
         Row(
-          mainAxisAlignment: MainAxisAlignment.end,
+          mainAxisAlignment: MainAxisAlignment.start,
+          crossAxisAlignment: .center,
           children: [
-            Text(
-              context.tr('requestTimeToday'),
+            Icon(Icons.access_time, size: 16, color: AppColors.grey),
+            const SizedBox(width: 6),
+            AppText(
+              text: request.createdAt,
               style: AppTextConstants.bodyStyle(
                 context,
               ).copyWith(color: AppColors.grey, fontSize: 12),
             ),
-            const SizedBox(width: 6),
-            Icon(Icons.access_time, size: 16, color: AppColors.grey),
           ],
         ),
         if (showRequestMetadata &&
@@ -374,7 +395,7 @@ class _RequestTitle extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             '${context.tr('requestId')}: ${request.id}',
-            textAlign: TextAlign.end,
+            textAlign: TextAlign.start,
             style: AppTextConstants.bodyStyle(
               context,
             ).copyWith(color: AppColors.grey, fontSize: 12),
@@ -413,28 +434,14 @@ class _DetailedRequestCard extends StatefulWidget {
 }
 
 class _DetailedRequestCardState extends State<_DetailedRequestCard> {
-  final _priceController = TextEditingController(text: '150');
-  final _alternativeController = TextEditingController(text: 'Bystol 5mg');
+  final _priceController = TextEditingController();
   final _noteController = TextEditingController();
   int _quantity = 1;
-  bool _offerAlternative = true;
-  bool _fullPack = true;
   bool _isSubmitting = false;
-  bool _hasInitializedNote = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!_hasInitializedNote) {
-      _noteController.text = context.tr('defaultPharmacyResponseNote');
-      _hasInitializedNote = true;
-    }
-  }
 
   @override
   void dispose() {
     _priceController.dispose();
-    _alternativeController.dispose();
     _noteController.dispose();
     super.dispose();
   }
@@ -452,30 +459,10 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
     );
   }
 
-  Widget _packOption({required String label, required bool selected}) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: () => setState(() => _fullPack = selected),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-        decoration: BoxDecoration(
-          color: _fullPack == selected ? AppColors.primary : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Text(
-          label,
-          style: AppTextConstants.bodyStyle(context).copyWith(
-            color: _fullPack == selected ? Colors.white : AppColors.grey,
-            fontSize: 12,
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _input({
     required String label,
     required TextEditingController controller,
+    String? hintText,
     TextInputType? keyboardType,
   }) {
     return Expanded(
@@ -486,7 +473,7 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.end,
+            textAlign: TextAlign.start,
             style: AppTextConstants.bodyStyle(
               context,
             ).copyWith(color: AppColors.primary, fontSize: 11),
@@ -500,6 +487,10 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
               context,
             ).copyWith(color: AppColors.primary, fontSize: 12),
             decoration: InputDecoration(
+              hintText: hintText,
+              hintStyle: AppTextConstants.bodyStyle(
+                context,
+              ).copyWith(color: AppColors.grey, fontSize: 12),
               isDense: true,
               filled: true,
               fillColor: Colors.white,
@@ -527,13 +518,29 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
       return;
     }
 
-    final price = int.tryParse(_priceController.text.trim());
+    final priceText = _priceController.text.trim();
+    if (priceText.isEmpty) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(context.tr('priceRequired'))));
+      return;
+    }
+
+    final price = int.tryParse(priceText);
     if (price == null || price < 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.tr('requestPriceMustBeWholeNumber'))),
       );
       return;
     }
+
+    final noteText = _noteController.text.trim();
+    // if (noteText.isEmpty) {
+    //   ScaffoldMessenger.of(
+    //     context,
+    //   ).showSnackBar(SnackBar(content: Text(context.tr('noteRequired'))));
+    //   return;
+    // }
 
     final onSubmit = widget.onSubmit;
     if (onSubmit == null) {
@@ -547,11 +554,9 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
           request: widget.request,
           quantity: _quantity,
           price: price,
-          alternativeMedicine: _offerAlternative
-              ? _alternativeController.text.trim()
-              : null,
-          patientNote: _noteController.text.trim(),
-          fullPack: _fullPack,
+          alternativeMedicine: null,
+          patientNote: noteText,
+          fullPack: true,
         ),
       );
     } finally {
@@ -675,22 +680,14 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  textDirection: .ltr,
-                  children: [
-                    _packOption(label: context.tr('fullPack'), selected: true),
-                    _packOption(label: context.tr('byTablet'), selected: false),
-                    const Spacer(),
-                    Flexible(
-                      child: Text(
-                        context.tr('availableQuantity'),
-                        textAlign: TextAlign.end,
-                        style: AppTextConstants.subheadingStyle(
-                          context,
-                        ).copyWith(color: AppColors.primary, fontSize: 12),
-                      ),
-                    ),
-                  ],
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    context.tr('availableQuantity'),
+                    style: AppTextConstants.subheadingStyle(
+                      context,
+                    ).copyWith(color: AppColors.primary, fontSize: 12),
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Container(
@@ -701,8 +698,14 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
                     border: Border.all(color: AppColors.stroke),
                   ),
                   child: Row(
-                    textDirection: .ltr,
                     children: [
+                      Text(
+                        context.tr('numberOfPacks'),
+                        style: AppTextConstants.bodyStyle(
+                          context,
+                        ).copyWith(color: AppColors.grey, fontSize: 12),
+                      ),
+                      const Spacer(),
                       _stepButton(
                         icon: Icons.add,
                         onPressed: () => setState(() => _quantity++),
@@ -719,78 +722,9 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
                             ? () => setState(() => _quantity--)
                             : null,
                       ),
-                      const Spacer(),
-                      Text(
-                        context.tr('numberOfPacks'),
-                        style: AppTextConstants.bodyStyle(
-                          context,
-                        ).copyWith(color: AppColors.grey, fontSize: 12),
-                      ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 6),
-                Row(
-                  textDirection: .ltr,
-                  children: [
-                    Switch.adaptive(
-                      activeThumbColor: AppColors.accent2,
-                      value: _offerAlternative,
-                      onChanged: (value) => setState(() {
-                        _offerAlternative = value;
-                      }),
-                    ),
-                    const Spacer(),
-                    Flexible(
-                      child: Text(
-                        context.tr('offerAlternative'),
-                        textAlign: TextAlign.end,
-                        style: AppTextConstants.subheadingStyle(
-                          context,
-                        ).copyWith(color: AppColors.primary, fontSize: 12),
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    Icon(Icons.swap_horiz, color: AppColors.accent2, size: 20),
-                  ],
-                ),
-                if (_offerAlternative) ...[
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _alternativeController,
-                          textAlign: TextAlign.end,
-                          style: AppTextConstants.bodyStyle(
-                            context,
-                          ).copyWith(color: AppColors.primary, fontSize: 12),
-                          decoration: InputDecoration(
-                            isDense: true,
-                            filled: true,
-                            fillColor: Colors.white,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 12,
-                            ),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: BorderSide(
-                                color: AppColors.accent2.withValues(alpha: 0.5),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Icon(
-                        Icons.check_circle_outline,
-                        color: AppColors.accent2,
-                        size: 19,
-                      ),
-                    ],
-                  ),
-                ],
                 const SizedBox(height: 11),
                 Row(
                   textDirection: .ltr,
@@ -798,11 +732,13 @@ class _DetailedRequestCardState extends State<_DetailedRequestCard> {
                   children: [
                     _input(
                       label: context.tr('patientNote'),
+                      hintText: context.tr('defaultPharmacyResponseNote'),
                       controller: _noteController,
                     ),
                     const SizedBox(width: 8),
                     _input(
                       label: context.tr('price'),
+                      hintText: context.tr('pricePlaceholder'),
                       controller: _priceController,
                       keyboardType: TextInputType.number,
                     ),

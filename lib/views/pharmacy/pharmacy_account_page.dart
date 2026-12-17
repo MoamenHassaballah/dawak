@@ -7,6 +7,7 @@ import 'package:dawak/views/pharmacy/pharmacy_edit_account_page.dart';
 import 'package:dawak/views/pharmacy/pharmacy_account_update_sheets.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/views/views_constants/app_text_constants.dart';
+import 'package:dawak/views/widgets/app_text.dart';
 import 'package:dawak/views/widgets/session_expired_dialog.dart';
 import 'package:dawak/viewmodels/pharmacy_viewmodel.dart';
 import 'package:easy_localization/easy_localization.dart';
@@ -302,6 +303,7 @@ class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
     final displayName = profile.name.trim().isNotEmpty
         ? profile.name
         : context.tr('pharmacyAccount');
+    final description = profile.description ?? "";
     final statusColor = _statusColor(profile.status);
 
     return SingleChildScrollView(
@@ -329,14 +331,28 @@ class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
                   child: _profileImage(profile.image),
                 ),
                 const SizedBox(height: 12),
-                Text(
-                  displayName,
+                AppText(
+                  text: displayName,
                   textAlign: TextAlign.center,
                   style: AppTextConstants.subheadingStyle(
                     context,
                   ).copyWith(color: AppColors.primary, fontSize: 20),
                 ),
-                const SizedBox(height: 8),
+                if (description.isEmpty) const SizedBox(height: 8),
+
+                if (description.isNotEmpty) ...{
+                  AppText(
+                    text: description,
+                    textAlign: TextAlign.center,
+                    color: AppColors.grey,
+                    style: AppTextConstants.bodyStyle(
+                      context,
+                    ).copyWith(color: AppColors.grey, fontSize: 15),
+                    maxLines: 2,
+                  ),
+                  const SizedBox(height: 8),
+                },
+
                 DecoratedBox(
                   decoration: BoxDecoration(
                     color: statusColor.withValues(alpha: 0.12),

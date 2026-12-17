@@ -15,8 +15,10 @@ enum LoginFailure {
   connection,
   invalidResponse,
   invalidCredentials,
+  emailNotVerified,
   rateLimited,
   storage,
+  inactiveAccount,
   unknown,
 }
 
@@ -67,11 +69,25 @@ class SignupResult {
 class LoginResult {
   const LoginResult.success(this.response) : isSuccess = true, failure = null;
 
-  const LoginResult.failure(this.failure) : isSuccess = false, response = null;
+  const LoginResult.failure(this.failure, {this.response}) : isSuccess = false;
 
   final bool isSuccess;
   final LoginResponse? response;
   final LoginFailure? failure;
+}
+
+enum ResendOtpFailure { connection, invalidResponse, unknown }
+
+class ResendOtpResult {
+  const ResendOtpResult.success({this.message})
+    : isSuccess = true,
+      failure = null;
+  const ResendOtpResult.failure(this.failure, {this.message})
+    : isSuccess = false;
+
+  final bool isSuccess;
+  final String? message;
+  final ResendOtpFailure? failure;
 }
 
 class AuthViewModel extends ChangeNotifier {
@@ -249,10 +265,25 @@ class AuthViewModel extends ChangeNotifier {
           loginResponse.success;
 
       if (!isSuccessfulResponse) {
+        final loginMessage = loginResponse.message?.toLowerCase() ?? '';
+        if (loginMessage.contains('verify your email')) {
+          return LoginResult.failure(
+            LoginFailure.emailNotVerified,
+            response: loginResponse,
+          );
+        }
         return LoginResult.failure(
           response.statusCode == 429
               ? LoginFailure.rateLimited
               : LoginFailure.invalidCredentials,
+        );
+      }
+
+      final accountStatus = loginResponse.accountStatus?.trim().toLowerCase();
+      if (accountStatus != null && accountStatus != 'active') {
+        return LoginResult.failure(
+          LoginFailure.inactiveAccount,
+          response: loginResponse,
         );
       }
 
@@ -286,6 +317,45 @@ class AuthViewModel extends ChangeNotifier {
       return const LoginResult.failure(LoginFailure.invalidResponse);
     } on http.ClientException {
       return const LoginResult.failure(LoginFailure.connection);
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<ResendOtpResult> resendSignupOtp({required String email}) async {
+    if (_isLoading) {
+      return const ResendOtpResult.failure(ResendOtpFailure.unknown);
+    }
+
+    _isLoading = true;
+    notifyListeners();
+    try {
+      final response = await _api.post(
+        ApiEndpoints.resendSignupOtp,
+        body: {'email': email.trim()},
+      );
+      final decodedBody = jsonDecode(response.body);
+      if (decodedBody is! Map<String, dynamic>) {
+        return const ResendOtpResult.failure(ResendOtpFailure.invalidResponse);
+      }
+      final message = decodedBody['message'];
+      final responseMessage = message is String && message.trim().isNotEmpty
+          ? message
+          : null;
+      if (response.statusCode >= 200 &&
+          response.statusCode < 300 &&
+          decodedBody['success'] == true) {
+        return ResendOtpResult.success(message: responseMessage);
+      }
+      return ResendOtpResult.failure(
+        ResendOtpFailure.unknown,
+        message: responseMessage,
+      );
+    } on FormatException {
+      return const ResendOtpResult.failure(ResendOtpFailure.invalidResponse);
+    } on http.ClientException {
+      return const ResendOtpResult.failure(ResendOtpFailure.connection);
     } finally {
       _isLoading = false;
       notifyListeners();

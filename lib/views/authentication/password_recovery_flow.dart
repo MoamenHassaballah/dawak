@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
 import 'package:dawak/extensions/context_ext.dart';
 import 'package:dawak/viewmodels/auth_viewmodel.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
@@ -190,6 +193,7 @@ class OtpVerificationScreen<T extends Object> extends StatefulWidget {
   const OtpVerificationScreen({
     required this.email,
     required this.onVerify,
+    required this.onResend,
     this.onSuccess,
     this.onSuccessCallback,
     super.key,
@@ -200,6 +204,7 @@ class OtpVerificationScreen<T extends Object> extends StatefulWidget {
 
   final String email;
   final Future<OtpVerificationResult<T>> Function(String otp) onVerify;
+  final Future<ResendOtpResult> Function(String email) onResend;
   final Widget Function(BuildContext context, T data)? onSuccess;
   final Future<void> Function(BuildContext context, T data)? onSuccessCallback;
 
@@ -211,9 +216,35 @@ class OtpVerificationScreen<T extends Object> extends StatefulWidget {
 class _OtpVerificationScreenState<T extends Object>
     extends State<OtpVerificationScreen<T>> {
   final _formKey = GlobalKey<FormState>();
-  final _otpController = TextEditingController();
+  final _otpControllers = List.generate(6, (_) => TextEditingController());
+  final _otpFocusNodes = List.generate(6, (_) => FocusNode());
   bool _isSubmitting = false;
   String? _errorMessage;
+  Timer? _resendTimer;
+  int _resendSecondsRemaining = 60;
+  bool _isResending = false;
+
+  String get _otp =>
+      _otpControllers.map((controller) => controller.text).join();
+
+  @override
+  void initState() {
+    super.initState();
+    _startResendTimer();
+  }
+
+  void _startResendTimer() {
+    _resendTimer?.cancel();
+    _resendTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      if (_resendSecondsRemaining <= 1) {
+        _resendTimer?.cancel();
+        setState(() => _resendSecondsRemaining = 0);
+      } else {
+        setState(() => _resendSecondsRemaining--);
+      }
+    });
+  }
 
   Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false) || _isSubmitting) {
@@ -225,7 +256,7 @@ class _OtpVerificationScreenState<T extends Object>
       _errorMessage = null;
     });
 
-    final result = await widget.onVerify(_otpController.text.trim());
+    final result = await widget.onVerify(_otp.trim());
     if (!mounted) {
       return;
     }
@@ -246,9 +277,55 @@ class _OtpVerificationScreenState<T extends Object>
     }
   }
 
+  void _handleOtpChanged(int index, String value) {
+    if (value.length == 1 && index < _otpFocusNodes.length - 1) {
+      _otpFocusNodes[index + 1].requestFocus();
+    } else if (value.isEmpty && index > 0) {
+      _otpFocusNodes[index - 1].requestFocus();
+    }
+    if (_errorMessage != null) {
+      setState(() => _errorMessage = null);
+    }
+  }
+
+  Future<void> _resend() async {
+    if (_resendSecondsRemaining > 0 || _isResending) return;
+    setState(() {
+      _isResending = true;
+      _errorMessage = null;
+    });
+    final result = await widget.onResend(widget.email);
+    if (!mounted) return;
+    if (result.isSuccess) {
+      setState(() {
+        _isResending = false;
+        _resendSecondsRemaining = 60;
+      });
+      _startResendTimer();
+    } else {
+      setState(() {
+        _isResending = false;
+        _errorMessage =
+            result.message ??
+            context.tr(switch (result.failure) {
+              ResendOtpFailure.connection => 'passwordRecoveryConnectionError',
+              ResendOtpFailure.invalidResponse =>
+                'passwordRecoveryInvalidResponse',
+              _ => 'resendOtpFailed',
+            });
+      });
+    }
+  }
+
   @override
   void dispose() {
-    _otpController.dispose();
+    _resendTimer?.cancel();
+    for (final controller in _otpControllers) {
+      controller.dispose();
+    }
+    for (final focusNode in _otpFocusNodes) {
+      focusNode.dispose();
+    }
     super.dispose();
   }
 
@@ -299,29 +376,74 @@ class _OtpVerificationScreenState<T extends Object>
                     ),
                   ),
                   const SizedBox(height: 28),
-                  TextFormField(
-                    controller: _otpController,
-                    keyboardType: TextInputType.number,
-                    textInputAction: TextInputAction.done,
-                    textAlign: TextAlign.center,
-                    maxLength: 6,
-                    maxLengthEnforcement: MaxLengthEnforcement.enforced,
-                    onFieldSubmitted: (_) => _submit(),
-                    style: AppTextConstants.headingStyle(
-                      context,
-                    ).copyWith(letterSpacing: 12),
-                    decoration: recoveryInputDecoration(
-                      context,
-                      'verificationCode',
-                      Icons.pin_outlined,
-                    ),
-                    validator: (value) {
-                      if (value == null ||
-                          !RegExp(r'^\d{6}$').hasMatch(value)) {
-                        return context.tr('otpInvalid');
-                      }
-                      return null;
-                    },
+                  Row(
+                    textDirection: ui.TextDirection.ltr,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: List.generate(6, (index) {
+                      return Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: TextFormField(
+                            controller: _otpControllers[index],
+                            focusNode: _otpFocusNodes[index],
+                            autofocus: index == 0,
+                            keyboardType: TextInputType.number,
+                            textInputAction: index == 5
+                                ? TextInputAction.done
+                                : TextInputAction.next,
+                            textDirection: ui.TextDirection.ltr,
+                            textAlign: TextAlign.center,
+                            maxLength: 1,
+                            maxLengthEnforcement: MaxLengthEnforcement.enforced,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                            ],
+                            onChanged: (value) =>
+                                _handleOtpChanged(index, value),
+                            onFieldSubmitted: (_) {
+                              if (index == 5) {
+                                _submit();
+                              } else {
+                                _otpFocusNodes[index + 1].requestFocus();
+                              }
+                            },
+                            style: AppTextConstants.headingStyle(
+                              context,
+                            ).copyWith(fontSize: 24, color: AppColors.primary),
+                            decoration: InputDecoration(
+                              counterText: '',
+                              contentPadding: const EdgeInsets.symmetric(
+                                vertical: 14,
+                              ),
+                              filled: true,
+                              fillColor: Colors.white,
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(color: AppColors.stroke),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(
+                                  color: AppColors.primary,
+                                  width: 2,
+                                ),
+                              ),
+                              errorBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: const BorderSide(
+                                  color: Colors.redAccent,
+                                ),
+                              ),
+                            ),
+                            validator: index == 0
+                                ? (_) => _otp.length == 6
+                                      ? null
+                                      : context.tr('otpInvalid')
+                                : null,
+                          ),
+                        ),
+                      );
+                    }),
                   ),
                   if (_errorMessage != null) ...[
                     const SizedBox(height: 12),
@@ -346,6 +468,39 @@ class _OtpVerificationScreenState<T extends Object>
                             style: AppTextConstants.bodyStyle(context).copyWith(
                               color: Colors.white,
                               fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: _resendSecondsRemaining == 0 && !_isResending
+                        ? _resend
+                        : null,
+                    child: _isResending
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : AppText(
+                            text: _resendSecondsRemaining == 0
+                                ? 'resendOtp'
+                                : context.tr(
+                                    'resendOtpCountdown',
+                                    namedArgs: {
+                                      'seconds': _resendSecondsRemaining
+                                          .toString(),
+                                    },
+                                  ),
+                            translate: _resendSecondsRemaining == 0,
+                            color: _resendSecondsRemaining == 0
+                                ? AppColors.primary
+                                : AppColors.grey,
+                            style: AppTextConstants.bodyStyle(context).copyWith(
+                              fontSize: 14,
+                              color: _resendSecondsRemaining == 0
+                                  ? AppColors.primary
+                                  : AppColors.grey,
                             ),
                           ),
                   ),

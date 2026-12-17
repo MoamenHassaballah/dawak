@@ -139,27 +139,23 @@ class _PharmacySignupScreenState extends State<PharmacySignupScreen> {
       return;
     }
 
-    final message = result.isSuccess
-        ? result.message ?? context.tr('confirmEmailMessage')
-        : result.message ??
-              switch (result.failure) {
-                SignupFailure.connection => context.tr('signupConnectionError'),
-                SignupFailure.invalidResponse => context.tr(
-                  'signupInvalidResponse',
-                ),
-                _ => context.tr('signupFailed'),
-              };
+    final errorMessage = result.message ??
+        switch (result.failure) {
+          SignupFailure.connection => context.tr('signupConnectionError'),
+          SignupFailure.invalidResponse => context.tr('signupInvalidResponse'),
+          _ => context.tr('signupFailed'),
+        };
 
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => AlertDialog(
-        title: Text(
-          context.tr(
-            result.isSuccess ? 'signupSuccessTitle' : 'signupErrorTitle',
-          ),
+        title: AppText(
+          text: result.isSuccess ? 'signupSuccessTitle' : 'signupErrorTitle',
         ),
-        content: Text(message),
+        content: result.isSuccess
+            ? const AppText(text: 'signupSuccessMessage')
+            : AppText(text: errorMessage, translate: false),
         actions: [
           TextButton(
             onPressed: () {
@@ -168,7 +164,7 @@ class _PharmacySignupScreenState extends State<PharmacySignupScreen> {
                 _navigateToOtpVerification(_emailController.text.trim());
               }
             },
-            child: Text(context.tr('ok')),
+            child: const AppText(text: 'ok'),
           ),
         ],
       ),
@@ -180,6 +176,11 @@ class _PharmacySignupScreenState extends State<PharmacySignupScreen> {
       OtpVerificationScreen<VerifySignupOtpResponse>(
         email: email,
         onVerify: (otp) async {
+          final connectionError = context.tr('passwordRecoveryConnectionError');
+          final invalidResponseError = context.tr(
+            'passwordRecoveryInvalidResponse',
+          );
+          final verificationError = context.tr('signupVerificationFailed');
           final verifyResult = await context
               .read<AuthViewModel>()
               .verifySignupOtp(email: email, otp: otp);
@@ -190,13 +191,16 @@ class _PharmacySignupScreenState extends State<PharmacySignupScreen> {
             verifyResult.message ??
                 switch (verifyResult.failure) {
                   VerifySignupOtpFailure.connection =>
-                    context.tr('passwordRecoveryConnectionError'),
+                    connectionError,
                   VerifySignupOtpFailure.invalidResponse =>
-                    context.tr('passwordRecoveryInvalidResponse'),
-                  _ => context.tr('signupVerificationFailed'),
+                    invalidResponseError,
+                  _ => verificationError,
                 },
           );
         },
+        onResend: (email) => context.read<AuthViewModel>().resendSignupOtp(
+          email: email,
+        ),
         onSuccessCallback: (screenContext, response) async {
           final successMessage = response.message ??
               context.tr('signupVerificationSuccessMessage');
@@ -205,8 +209,11 @@ class _PharmacySignupScreenState extends State<PharmacySignupScreen> {
             context: screenContext,
             barrierDismissible: false,
             builder: (dialogContext) => AlertDialog(
-              title: Text(context.tr('signupVerificationSuccessTitle')),
-              content: Text(successMessage),
+              title: const AppText(text: 'signupVerificationSuccessTitle'),
+              content: AppText(
+                text: successMessage,
+                translate: response.message == null,
+              ),
               actions: [
                 TextButton(
                   onPressed: () {
@@ -216,7 +223,7 @@ class _PharmacySignupScreenState extends State<PharmacySignupScreen> {
                       (route) => false,
                     );
                   },
-                  child: Text(context.tr('ok')),
+                  child: const AppText(text: 'ok'),
                 ),
               ],
             ),

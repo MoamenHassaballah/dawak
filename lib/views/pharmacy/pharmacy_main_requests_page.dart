@@ -18,12 +18,14 @@ class PharmacyMainRequestsPage extends StatefulWidget {
     this.onSubmitResponse,
     this.onMarkUnavailable,
     this.viewModel,
+    this.onHistoryTap,
   });
 
   final Stream<List<PharmacyRequest>>? requestStream;
   final PharmacyResponseHandler? onSubmitResponse;
   final ValueChanged<PharmacyRequest>? onMarkUnavailable;
   final PharmacyViewModel? viewModel;
+  final VoidCallback? onHistoryTap;
 
   @override
   State<PharmacyMainRequestsPage> createState() =>
@@ -47,49 +49,6 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage>
   bool _isAppForeground = true;
   PharmacyRequestsInsights _insights = const PharmacyRequestsInsights();
   RealtimeService? _realtimeService;
-
-  Widget _topBar() {
-    return Container(
-      height: 72,
-      margin: const EdgeInsets.only(bottom: 28),
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border(bottom: BorderSide(color: AppColors.stroke)),
-      ),
-      child: Row(
-        textDirection: .ltr,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              IconButton(
-                onPressed: () {},
-                icon: Icon(Icons.notifications_none, color: AppColors.primary),
-              ),
-              Positioned(
-                top: 11,
-                right: 12,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: AppColors.accent,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white, width: 1.5),
-                  ),
-                  child: const SizedBox(width: 9, height: 9),
-                ),
-              ),
-            ],
-          ),
-          CircleAvatar(
-            backgroundColor: AppColors.primary,
-            child: const Icon(Icons.person_outline, color: Colors.white),
-          ),
-        ],
-      ),
-    );
-  }
 
   Widget _connectionBadge() {
     return ValueListenableBuilder<bool>(
@@ -115,11 +74,9 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage>
                 ).copyWith(color: Colors.white, fontSize: 12),
               ),
               const SizedBox(width: 6),
-              Icon(
-                Icons.circle,
-                size: 8,
-                color: isConnected ? const Color(0xFF83E4C6) : Colors.white,
-              ),
+              isConnected
+                  ? const _BlinkingDot(color: Color(0xFF83E4C6), size: 8)
+                  : const Icon(Icons.circle, size: 8, color: Colors.white),
               if (!isConnected) ...[
                 const SizedBox(width: 4),
                 TextButton.icon(
@@ -313,6 +270,7 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage>
             label: context.tr('requestsReceived'),
             value: '${_insights.total}',
             color: AppColors.primary,
+            footnote: context.tr('medicineRequest'),
           ),
           const SizedBox(width: 9),
           _statCard(
@@ -648,7 +606,7 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _topBar(),
+            const SizedBox(height: 16),
             _welcomeCard(),
             _sectionTitle(
               context.tr('quickStatsToday'),
@@ -673,10 +631,54 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage>
               onSubmitResponse: widget.onSubmitResponse ?? _submitResponse,
               onMarkUnavailable: widget.onMarkUnavailable ?? _removeRequest,
               unrespondedOnly: true,
+              onHistoryTap: widget.onHistoryTap,
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _BlinkingDot extends StatefulWidget {
+  const _BlinkingDot({required this.color, this.size = 8});
+
+  final Color color;
+  final double size;
+
+  @override
+  State<_BlinkingDot> createState() => _BlinkingDotState();
+}
+
+class _BlinkingDotState extends State<_BlinkingDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _animation;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 750),
+    )..repeat(reverse: true);
+    _animation = Tween<double>(
+      begin: 0.2,
+      end: 1.0,
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _animation,
+      child: Icon(Icons.circle, size: widget.size, color: widget.color),
     );
   }
 }

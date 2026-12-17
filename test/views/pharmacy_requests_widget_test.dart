@@ -56,6 +56,12 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('expand-request-request-1')));
     await tester.pumpAndSettle();
 
+    final textFields = find.byType(TextField);
+    expect(textFields, findsNWidgets(2));
+    await tester.enterText(textFields.at(0), 'Medicine is available. Ready for pickup.');
+    await tester.enterText(textFields.at(1), '150');
+    await tester.pumpAndSettle();
+
     final submitButton = find.byKey(
       const ValueKey('submit-response-request-1'),
     );

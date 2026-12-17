@@ -72,7 +72,11 @@ class _PharmacyHomePageState extends State<PharmacyHomePage> {
       backgroundColor: AppColors.background,
       body: SafeArea(
         child: switch (_currentIndex) {
-          0 => const PharmacyMainRequestsPage(),
+          0 => PharmacyMainRequestsPage(
+            onHistoryTap: () => setState(() {
+              _currentIndex = 1;
+            }),
+          ),
           1 => const PharmacyRequestsHistoryPage(),
           2 => const PharmacyAccountPage(),
           _ => const SizedBox.shrink(),
