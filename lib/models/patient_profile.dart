@@ -5,6 +5,8 @@ class PatientProfile {
     required this.phone,
     this.img,
     this.address,
+    this.latitude,
+    this.longitude,
     this.lastModified,
   });
 
@@ -33,6 +35,8 @@ class PatientProfile {
       phone: _requiredString(profile, 'phone'),
       img: _optionalString(profile, 'img'),
       address: _optionalString(profile, 'address'),
+      latitude: _optionalDouble(profile, 'latitude'),
+      longitude: _optionalDouble(profile, 'longitude'),
       lastModified: _optionalString(profile, 'last_modified'),
     );
   }
@@ -42,6 +46,8 @@ class PatientProfile {
   final String phone;
   final String? img;
   final String? address;
+  final double? latitude;
+  final double? longitude;
   final String? lastModified;
 
   PatientProfile copyWith({
@@ -49,6 +55,8 @@ class PatientProfile {
     String? email,
     String? phone,
     String? address,
+    double? latitude,
+    double? longitude,
     String? img,
     String? lastModified,
   }) {
@@ -58,9 +66,20 @@ class PatientProfile {
       phone: phone ?? this.phone,
       img: img ?? this.img,
       address: address ?? this.address,
+      latitude: latitude ?? this.latitude,
+      longitude: longitude ?? this.longitude,
       lastModified: lastModified ?? this.lastModified,
     );
   }
+}
+
+double? _optionalDouble(Map<String, dynamic> json, String key) {
+  final value = json[key];
+  if (value == null) return null;
+  if (value is! num) {
+    throw FormatException('Patient profile $key is invalid.');
+  }
+  return value.toDouble();
 }
 
 String _requiredString(Map<String, dynamic> json, String key) {

@@ -419,7 +419,10 @@ class _PatientRequestsHistoryPageState
                             request,
                             available: false,
                           ),
-                          isActive: request['status'] == 'pending',
+                          isActive:
+                              request['status'] == 'pending' ||
+                              request['status'] == 'active',
+                          status: request['status']?.toString(),
                           translateName: false,
                           translateDate: false,
                           onTap: () => _openRequestDetails(request),

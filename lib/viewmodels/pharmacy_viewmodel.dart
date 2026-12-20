@@ -252,6 +252,8 @@ class PharmacyViewModel extends ChangeNotifier {
     required String description,
     required String phone,
     required String address,
+    double? latitude,
+    double? longitude,
     Uint8List? profileImageBytes,
     String? profileImageContentType,
   }) async {
@@ -281,6 +283,8 @@ class PharmacyViewModel extends ChangeNotifier {
         description: description.trim(),
         phone: phone.trim(),
         address: address.trim(),
+        latitude: latitude,
+        longitude: longitude,
         image: imageUrl,
       );
       final links = updatedProfile.links == null
@@ -384,7 +388,11 @@ class PharmacyViewModel extends ChangeNotifier {
       final updatedEmail = email.trim();
       final response = await _api.patch(
         ApiEndpoints.pharmacyProfileEmail,
-        headers: {'Authorization': 'Bearer ${credentials.accessToken}'},
+        headers: {
+          'Authorization': 'Bearer ${credentials.accessToken}',
+          if (credentials.refreshToken?.isNotEmpty == true)
+            'x-refresh-token': credentials.refreshToken!,
+        },
         body: {'email': updatedEmail},
       );
       if (!_isSuccessfulStatus(response.statusCode)) {
@@ -423,6 +431,71 @@ class PharmacyViewModel extends ChangeNotifier {
       );
     } on FormatException catch (error) {
       debugPrint('Pharmacy email update returned invalid data: $error');
+      return const PharmacyProfileResult.failure(
+        PharmacyProfileFailure.invalidResponse,
+      );
+    } finally {
+      _setLoading(false);
+    }
+  }
+
+  Future<PharmacyProfileResult> verifyEmail({
+    required PharmacyProfile currentProfile,
+    required String email,
+    required String otp,
+  }) async {
+    if (_isLoading) {
+      return const PharmacyProfileResult.failure(PharmacyProfileFailure.server);
+    }
+
+    _setLoading(true);
+    try {
+      final credentials = await _readCredentials();
+      if (credentials == null) {
+        return const PharmacyProfileResult.failure(
+          PharmacyProfileFailure.missingSession,
+        );
+      }
+
+      final response = await _api.patch(
+        ApiEndpoints.pharmacyVerifyEmail,
+        headers: {
+          'Authorization': 'Bearer ${credentials.accessToken}',
+          if (credentials.refreshToken?.isNotEmpty == true)
+            'x-refresh-token': credentials.refreshToken!,
+        },
+        body: {'email': email.trim(), 'otp': otp.trim()},
+      );
+      final message = _messageFromBody(response.body);
+      if (!_isSuccessfulStatus(response.statusCode)) {
+        return PharmacyProfileResult.failure(
+          response.statusCode == 401
+              ? PharmacyProfileFailure.unauthorized
+              : PharmacyProfileFailure.server,
+          message: message,
+        );
+      }
+
+      final body = jsonDecode(response.body);
+      if (body is! Map<String, dynamic> || body['success'] != true) {
+        return PharmacyProfileResult.failure(
+          PharmacyProfileFailure.server,
+          message: message,
+        );
+      }
+      return PharmacyProfileResult.success(
+        currentProfile.copyWith(email: email.trim()),
+        message: message,
+      );
+    } on PlatformException {
+      return const PharmacyProfileResult.failure(
+        PharmacyProfileFailure.storage,
+      );
+    } on http.ClientException {
+      return const PharmacyProfileResult.failure(
+        PharmacyProfileFailure.connection,
+      );
+    } on FormatException {
       return const PharmacyProfileResult.failure(
         PharmacyProfileFailure.invalidResponse,
       );
@@ -617,12 +690,13 @@ class PharmacyViewModel extends ChangeNotifier {
 
   Future<_PharmacyCredentials?> _readCredentials() async {
     final accessToken = await _sessionStorage.readAccessToken();
+    final refreshToken = await _sessionStorage.readRefreshToken();
     final userId = await _sessionStorage.readUserId();
     if (accessToken?.trim().isEmpty != false ||
         userId?.trim().isEmpty != false) {
       return null;
     }
-    return _PharmacyCredentials(accessToken!, userId!);
+    return _PharmacyCredentials(accessToken!, userId!, refreshToken);
   }
 
   PharmacyProfileResult _failureForResponse(http.Response response) {
@@ -672,8 +746,9 @@ class PharmacyViewModel extends ChangeNotifier {
 }
 
 class _PharmacyCredentials {
-  const _PharmacyCredentials(this.accessToken, this.userId);
+  const _PharmacyCredentials(this.accessToken, this.userId, this.refreshToken);
 
   final String accessToken;
   final String userId;
+  final String? refreshToken;
 }

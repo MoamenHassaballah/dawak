@@ -5,6 +5,7 @@ import 'package:dawak/storage/auth_session_storage.dart';
 import 'package:dawak/viewmodels/patient_requests_repository.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/views/views_constants/app_text_constants.dart';
+import 'package:dawak/views/widgets/app_text.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -37,6 +38,8 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
   late final AuthSessionStorage _sessionStorage;
   RealtimeService? _realtimeService;
   late final List<Map<String, dynamic>> _responses;
+  late Map<String, dynamic> _requestDetails;
+  late List<Map<String, dynamic>> _visitedPharmacies;
   int _refreshGeneration = 0;
   _ResponseFilter _filter = _ResponseFilter.all;
 
@@ -46,18 +49,27 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
     _responses = widget.responses
         .map((response) => Map<String, dynamic>.from(response))
         .toList();
+    _requestDetails = Map<String, dynamic>.from(widget.request);
+    _visitedPharmacies = _mapList(_requestDetails['visited_pharmacies']);
+    _responses
+      ..clear()
+      ..addAll(
+        _mapList(_requestDetails['responses']).isNotEmpty
+            ? _mapList(_requestDetails['responses'])
+            : _responses,
+      );
+    _sessionStorage = widget.sessionStorage ?? SecureAuthSessionStorage();
+    _ownsRequestsRepository = widget.requestsRepository == null;
+    _requestsRepository =
+        widget.requestsRepository ??
+        PatientRequestsRepository(sessionStorage: _sessionStorage);
     if (widget.responseStream != null) {
       _responseSubscription = widget.responseStream!.listen(_handleNewResponse);
     } else {
-      _sessionStorage = widget.sessionStorage ?? SecureAuthSessionStorage();
-      _ownsRequestsRepository = widget.requestsRepository == null;
-      _requestsRepository =
-          widget.requestsRepository ??
-          PatientRequestsRepository(sessionStorage: _sessionStorage);
       _initializeRealtime();
     }
 
-    _refreshResponsesFromApi();
+    _refreshRequestFromApi();
   }
 
   @override
@@ -116,9 +128,7 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
         _responses.insert(0, normalizedResponse);
       }
     });
-    if (widget.responseStream == null) {
-      unawaited(_refreshResponsesFromApi());
-    }
+    if (widget.responseStream == null) unawaited(_refreshRequestFromApi());
   }
 
   Future<void> _initializeRealtime() async {
@@ -135,8 +145,8 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
       await realtimeService.listenToRequestsAndResponses(
         pharmacyId: patientId!,
         accessToken: accessToken!,
-        onNewRequest: (_) {},
-        onRequestUpdated: (_) {},
+        onNewRequest: (_) => unawaited(_refreshRequestFromApi()),
+        onRequestUpdated: (_) => unawaited(_refreshRequestFromApi()),
         onNewResponse: _handleRealtimeResponse,
         onResponseUpdated: _handleRealtimeResponse,
       );
@@ -154,46 +164,33 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
     if (requestId?.toString() != widget.request['id']?.toString()) {
       return;
     }
-    unawaited(_refreshResponsesFromApi());
+    unawaited(_refreshRequestFromApi());
   }
 
-  Future<void> _refreshResponsesFromApi() async {
+  Future<void> _refreshRequestFromApi() async {
     final requestsRepository = _requestsRepository;
     if (requestsRepository == null) {
       return;
     }
     final generation = ++_refreshGeneration;
-    final result = await requestsRepository.getRequests(
-      page: 1,
-      today: false,
-      limit: 100,
+    final result = await requestsRepository.getRequestDetails(
+      requestId: _requestDetails['id'] ?? widget.request['id']!,
     );
     if (!mounted || generation != _refreshGeneration || !result.isSuccess) {
       return;
     }
-
-    final requestId = widget.request['id']?.toString();
-    Map<String, dynamic>? request;
-    for (final item in result.requests) {
-      if (item['id']?.toString() == requestId) {
-        request = item;
-        break;
-      }
-    }
-    final responses = request?['responses'];
-    if (responses is! List) {
-      return;
-    }
-
-    final refreshedResponses = responses
-        .whereType<Map>()
-        .map((item) => Map<String, dynamic>.from(item))
-        .toList();
     setState(() {
+      _requestDetails = result.request!;
       _responses
         ..clear()
-        ..addAll(refreshedResponses);
+        ..addAll(_mapList(_requestDetails['responses']));
+      _visitedPharmacies = _mapList(_requestDetails['visited_pharmacies']);
     });
+  }
+
+  List<Map<String, dynamic>> _mapList(Object? value) {
+    if (value is! List) return <Map<String, dynamic>>[];
+    return value.whereType<Map>().map(Map<String, dynamic>.from).toList();
   }
 
   List<Map<String, dynamic>> get _visibleResponses => switch (_filter) {
@@ -203,6 +200,21 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
     _ResponseFilter.unavailable =>
       _responses.where((response) => response['status'] == false).toList(),
   };
+
+  List<Map<String, dynamic>> get _visitedPharmaciesNotResponded {
+    final respondedPharmacyIds = _responses
+        .map((response) {
+          final pharmacy = response['pharmacy'];
+          return response['pharmacy_id']?.toString() ??
+              (pharmacy is Map ? pharmacy['id']?.toString() : null);
+        })
+        .whereType<String>()
+        .toSet();
+    return _visitedPharmacies.where((pharmacy) {
+      final pharmacyId = pharmacy['id']?.toString();
+      return pharmacyId == null || !respondedPharmacyIds.contains(pharmacyId);
+    }).toList();
+  }
 
   String _dateLabel(BuildContext context, Object? rawDate) {
     final date = DateTime.tryParse(rawDate?.toString() ?? '')?.toLocal();
@@ -227,12 +239,16 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
   }
 
   Widget _requestSummary(BuildContext context) {
-    final requestName = _displayValue(context, widget.request['name']);
-    final requestStatus = widget.request['status']?.toString().toLowerCase();
-    final isActive =
-        requestStatus == null ||
-        requestStatus == 'pending' ||
-        requestStatus == 'active';
+    final requestName = _displayValue(context, _requestDetails['name']);
+    final requestStatus = _requestDetails['status']?.toString().toLowerCase();
+    final statusKey = switch (requestStatus) {
+      'expired' => 'requestStatusExpired',
+      'completed' || 'complete' => 'requestStatusCompleted',
+      'cancelled' || 'canceled' => 'requestStatusCancelled',
+      'active' || 'searching' || 'in_progress' => 'requestStatusActive',
+      _ => 'requestStatusPending',
+    };
+    final isExpired = statusKey == 'requestStatusExpired';
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -245,14 +261,15 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(
-              color: const Color(0xFF50B99B),
+              color: isExpired
+                  ? const Color(0xFFFFD5D5)
+                  : const Color(0xFF50B99B),
               borderRadius: BorderRadius.circular(20),
             ),
-            child: Text(
-              context.tr(isActive ? 'orderAwaiting' : 'orderCompleted'),
-              style: AppTextConstants.bodyStyle(
-                context,
-              ).copyWith(color: Colors.white, fontSize: 11),
+            child: AppText(
+              text: statusKey,
+              color: isExpired ? Colors.red.shade700 : Colors.white,
+              style: AppTextConstants.bodyStyle(context).copyWith(fontSize: 11),
             ),
           ),
           const SizedBox(width: 12),
@@ -269,7 +286,7 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  _dateLabel(context, widget.request['created_at']),
+                  _dateLabel(context, _requestDetails['created_at']),
                   style: AppTextConstants.bodyStyle(
                     context,
                   ).copyWith(color: Colors.white70, fontSize: 11),
@@ -315,6 +332,7 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
     final alternative =
         response['alternative_medicine'] ?? response['alternativeMedicine'];
     final phone = pharmacy['phone']?.toString().trim();
+    final email = pharmacy['email']?.toString().trim();
     final image = pharmacy['image']?.toString().trim();
     final address = pharmacy['address']?.toString().trim();
     final latitude = pharmacy['latitude'];
@@ -331,7 +349,11 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.stroke.withValues(alpha: 0.6)),
+        border: Border.all(
+          color: isAvailable
+              ? const Color(0xFF50B99B).withValues(alpha: 0.55)
+              : Colors.red.withValues(alpha: 0.35),
+        ),
         boxShadow: [
           BoxShadow(
             color: AppColors.primary.withValues(alpha: 0.04),
@@ -398,16 +420,12 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
               ),
             ],
           ),
-          if (address?.isNotEmpty == true) ...[
-            const SizedBox(height: 4),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Text(
-                address!,
-                style: AppTextConstants.bodyStyle(
-                  context,
-                ).copyWith(color: AppColors.grey, fontSize: 11),
-              ),
+          if (email?.isNotEmpty == true) ...[
+            const SizedBox(height: 5),
+            _pharmacyInfoRow(
+              context,
+              icon: Icons.email_outlined,
+              value: email!,
             ),
           ],
           if (isAvailable) ...[
@@ -499,6 +517,240 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
     );
   }
 
+  Widget _pharmacyInfoRow(
+    BuildContext context, {
+    required IconData icon,
+    required String value,
+  }) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 15, color: AppColors.accent2),
+        const SizedBox(width: 5),
+        Expanded(
+          child: AppText(
+            text: value,
+            translate: false,
+            maxLines: 3,
+            style: AppTextConstants.bodyStyle(
+              context,
+            ).copyWith(color: AppColors.grey, fontSize: 11),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showVisitedPharmacyDetails(
+    BuildContext context,
+    Map<String, dynamic> pharmacy,
+  ) async {
+    final name = _displayValue(context, pharmacy['name']);
+    final description = pharmacy['description']?.toString().trim();
+    final address = pharmacy['address']?.toString().trim();
+    final phone = pharmacy['phone']?.toString().trim();
+    final image = pharmacy['image']?.toString().trim();
+    final latitude = pharmacy['latitude'];
+    final longitude = pharmacy['longitude'];
+    final hasLocation =
+        (latitude is num && longitude is num) || (address?.isNotEmpty == true);
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: const Color(0xFFEFF8FA),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  AppText(
+                    text: 'pharmacyDetailsTitle',
+                    style: AppTextConstants.headingStyle(
+                      context,
+                    ).copyWith(fontSize: 23),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    icon: const Icon(Icons.close),
+                    color: AppColors.primary,
+                  ),
+                ],
+              ),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: image?.isNotEmpty == true
+                    ? Image.network(
+                        image!,
+                        height: 220,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) =>
+                            _pharmacyPlaceholder(context),
+                      )
+                    : _pharmacyPlaceholder(context),
+              ),
+              const SizedBox(height: 16),
+              AppText(
+                text: name,
+                translate: false,
+                textAlign: TextAlign.start,
+                style: AppTextConstants.headingStyle(
+                  context,
+                ).copyWith(fontSize: 21),
+              ),
+              if (description?.isNotEmpty == true) ...[
+                const SizedBox(height: 5),
+                AppText(
+                  text: description!,
+                  translate: false,
+                  textAlign: TextAlign.start,
+                  style: AppTextConstants.bodyStyle(
+                    context,
+                  ).copyWith(color: AppColors.grey, fontSize: 13),
+                ),
+              ],
+              const SizedBox(height: 18),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (address?.isNotEmpty == true)
+                      _pharmacyDetailInfoRow(
+                        context,
+                        label: 'address',
+                        icon: Icons.location_on_outlined,
+                        value: address!,
+                      ),
+                    if (phone?.isNotEmpty == true) ...[
+                      if (address?.isNotEmpty == true)
+                        const SizedBox(height: 14),
+                      _pharmacyDetailInfoRow(
+                        context,
+                        label: 'phone',
+                        icon: Icons.phone_outlined,
+                        value: phone!,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: hasLocation
+                          ? () {
+                              final query = latitude is num && longitude is num
+                                  ? '${latitude.toString()},${longitude.toString()}'
+                                  : address!;
+                              unawaited(
+                                _launchContact(
+                                  Uri.https('www.google.com', '/maps/search/', {
+                                    'api': '1',
+                                    'query': query,
+                                  }),
+                                ),
+                              );
+                            }
+                          : null,
+                      icon: const Icon(Icons.map_outlined, size: 17),
+                      label: Text(context.tr('showLocation')),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.primary,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: phone?.isNotEmpty == true
+                          ? () => unawaited(
+                              _launchContact(Uri(scheme: 'tel', path: phone)),
+                            )
+                          : null,
+                      icon: const Icon(Icons.call_outlined, size: 17),
+                      label: Text(context.tr('callPharmacy')),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.primary,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _pharmacyPlaceholder(BuildContext context) {
+    return Container(
+      height: 220,
+      color: const Color(0xFFF0F1FF),
+      alignment: Alignment.center,
+      child: Icon(
+        Icons.local_pharmacy_outlined,
+        size: 64,
+        color: AppColors.primary.withValues(alpha: 0.65),
+      ),
+    );
+  }
+
+  Widget _pharmacyDetailInfoRow(
+    BuildContext context, {
+    required String label,
+    required IconData icon,
+    required String value,
+  }) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, color: AppColors.accent2, size: 20),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AppText(
+                text: label,
+                color: AppColors.grey,
+                style: AppTextConstants.bodyStyle(
+                  context,
+                ).copyWith(fontSize: 12),
+              ),
+              AppText(
+                text: value,
+                translate: false,
+                textAlign: TextAlign.start,
+                style: AppTextConstants.bodyStyle(
+                  context,
+                ).copyWith(fontSize: 13),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _responseDetailRow(
     BuildContext context, {
     required String label,
@@ -534,6 +786,159 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
     );
   }
 
+  Widget _visitedPharmacyCard(
+    BuildContext context,
+    Map<String, dynamic> pharmacy,
+  ) {
+    final name = _displayValue(context, pharmacy['name']);
+    final address = pharmacy['address']?.toString().trim();
+    final phone = pharmacy['phone']?.toString().trim();
+    final image = pharmacy['image']?.toString().trim();
+    final latitude = pharmacy['latitude'];
+    final longitude = pharmacy['longitude'];
+    final hasLocation =
+        (latitude is num && longitude is num) || (address?.isNotEmpty == true);
+    final initial = name.isNotEmpty ? name.substring(0, 1).toUpperCase() : '?';
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: const Color(0xFF6B8FD6).withValues(alpha: 0.6),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primary.withValues(alpha: 0.04),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 72,
+                height: 72,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF0F1FF),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: image?.isNotEmpty == true
+                    ? ClipRRect(
+                        borderRadius: BorderRadius.circular(16),
+                        child: Image.network(
+                          image!,
+                          width: 72,
+                          height: 72,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => AppText(
+                            text: initial,
+                            translate: false,
+                            style: AppTextConstants.headingStyle(context),
+                            color: AppColors.primary,
+                          ),
+                        ),
+                      )
+                    : AppText(
+                        text: initial,
+                        translate: false,
+                        style: AppTextConstants.headingStyle(context),
+                        color: AppColors.primary,
+                      ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    AppText(
+                      text: name,
+                      translate: false,
+                      maxLines: 1,
+                      style: AppTextConstants.subheadingStyle(
+                        context,
+                      ).copyWith(fontSize: 16),
+                    ),
+                    const SizedBox(height: 6),
+                    GestureDetector(
+                      onTap: () => unawaited(
+                        _showVisitedPharmacyDetails(context, pharmacy),
+                      ),
+                      child: AppText(
+                        text: 'showDetails',
+                        color: const Color(0xFF007A61),
+                        style: AppTextConstants.bodyStyle(
+                          context,
+                        ).copyWith(fontWeight: FontWeight.w700, fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const Divider(height: 22),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: hasLocation
+                      ? () {
+                          final query = latitude is num && longitude is num
+                              ? '${latitude.toString()},${longitude.toString()}'
+                              : address!;
+                          unawaited(
+                            _launchContact(
+                              Uri.https('www.google.com', '/maps/search/', {
+                                'api': '1',
+                                'query': query,
+                              }),
+                            ),
+                          );
+                        }
+                      : null,
+                  icon: const Icon(Icons.map_outlined, size: 17),
+                  label: Text(context.tr('showLocation')),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.primary,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: phone?.isNotEmpty == true
+                      ? () => unawaited(
+                          _launchContact(Uri(scheme: 'tel', path: phone)),
+                        )
+                      : null,
+                  icon: const Icon(Icons.call_outlined, size: 17),
+                  label: Text(context.tr('callPharmacy')),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.primary,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final availableCount = _responses
@@ -543,12 +948,13 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
         .where((response) => response['status'] == false)
         .length;
     final visibleResponses = _visibleResponses;
+    final unrespondedVisitedPharmacies = _visitedPharmaciesNotResponded;
 
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: _refreshResponsesFromApi,
+          onRefresh: _refreshRequestFromApi,
           child: SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
@@ -634,29 +1040,31 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
                           width: 68,
                           height: 68,
                           decoration: const BoxDecoration(
-                            color: Color(0xFFD0F8EC),
+                            color: Color(0xFFFFEEEE),
                             shape: BoxShape.circle,
                           ),
                           child: const Icon(
-                            Icons.hourglass_empty,
-                            color: Color(0xFF007A61),
+                            Icons.close,
+                            color: Colors.red,
                             size: 30,
                           ),
                         ),
                         const SizedBox(height: 14),
-                        Text(
-                          context.tr('waitingForPharmacyResponses'),
+                        AppText(
+                          text: 'noPharmacyResponsesTitle',
                           style: AppTextConstants.subheadingStyle(
                             context,
-                          ).copyWith(color: AppColors.primary, fontSize: 16),
+                          ).copyWith(fontSize: 16),
+                          color: Colors.red.shade800,
                         ),
                         const SizedBox(height: 8),
-                        Text(
-                          context.tr('waitingForPharmacyResponsesDescription'),
+                        AppText(
+                          text: 'noPharmacyResponsesMessage',
                           textAlign: TextAlign.center,
                           style: AppTextConstants.bodyStyle(
                             context,
-                          ).copyWith(color: AppColors.grey, fontSize: 12),
+                          ).copyWith(fontSize: 12),
+                          color: Colors.red.shade700,
                         ),
                       ],
                     ),
@@ -664,6 +1072,39 @@ class _PatientRequestDetailsPageState extends State<PatientRequestDetailsPage> {
                 else
                   for (final response in visibleResponses) ...[
                     _responseCard(context, response),
+                    const SizedBox(height: 10),
+                  ],
+                const SizedBox(height: 18),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AppText(
+                      text: 'sentToPharmacies',
+                      style: AppTextConstants.subheadingStyle(
+                        context,
+                      ).copyWith(fontSize: 17),
+                    ),
+                    const SizedBox(width: 4),
+                    AppText(
+                      text: '(${_visitedPharmacies.length})',
+                      translate: false,
+                      style: AppTextConstants.subheadingStyle(
+                        context,
+                      ).copyWith(fontSize: 17),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                if (unrespondedVisitedPharmacies.isEmpty)
+                  AppText(
+                    text: _visitedPharmacies.isEmpty
+                        ? 'noSentPharmacies'
+                        : 'allVisitedPharmaciesResponded',
+                    color: AppColors.grey,
+                  )
+                else
+                  for (final pharmacy in unrespondedVisitedPharmacies) ...[
+                    _visitedPharmacyCard(context, pharmacy),
                     const SizedBox(height: 10),
                   ],
               ],

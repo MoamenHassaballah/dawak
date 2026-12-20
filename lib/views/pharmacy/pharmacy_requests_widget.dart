@@ -21,6 +21,7 @@ class PharmacyRequest {
     this.hasResponded = false,
     this.medicineName,
     this.imageUrl,
+    this.status,
   });
 
   final String id;
@@ -37,6 +38,7 @@ class PharmacyRequest {
   final String? medicineName;
   final String? imageUrl;
   final String createdAt;
+  final String? status;
 
   PharmacyRequest copyWith({bool? hasResponded}) {
     return PharmacyRequest(
@@ -54,6 +56,7 @@ class PharmacyRequest {
       medicineName: medicineName,
       imageUrl: imageUrl,
       createdAt: createdAt,
+      status: status,
     );
   }
 
@@ -93,6 +96,12 @@ class PharmacyRequest {
           : false,
       medicineName: medicineName?.isEmpty == true ? null : medicineName,
       imageUrl: imageUrl?.isEmpty == true ? null : imageUrl,
+      status: status,
+      isCompleted:
+          status == 'expired' ||
+          status == 'completed' ||
+          status == 'cancelled' ||
+          status == 'canceled',
       createdAt: createdAt,
     );
   }
@@ -270,25 +279,47 @@ class _RequestStatusRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final statusColor = request.isCompleted
-        ? Colors.red.shade700
-        : AppColors.accent2;
+    final normalizedStatus = request.status?.toLowerCase();
+    final statusKey = switch (normalizedStatus) {
+      'pending' => 'requestStatusPending',
+      'active' || 'searching' || 'in_progress' => 'requestStatusActive',
+      'expired' => 'requestStatusExpired',
+      'completed' || 'complete' => 'requestStatusCompleted',
+      'cancelled' || 'canceled' => 'requestStatusCancelled',
+      _ =>
+        request.isResponding
+            ? 'requestStatusInProgress'
+            : request.hasResponded == true
+            ? 'requestStatusResponded'
+            : 'requestStatusActive',
+    };
+    final isTerminal =
+        request.isCompleted ||
+        normalizedStatus == 'completed' ||
+        normalizedStatus == 'cancelled' ||
+        normalizedStatus == 'canceled';
+    final statusColor = switch (statusKey) {
+      'requestStatusPending' => const Color(0xFFD88900),
+      'requestStatusActive' => const Color(0xFF007A61),
+      'requestStatusInProgress' => const Color(0xFF8B5CF6),
+      'requestStatusResponded' => const Color(0xFF2563EB),
+      'requestStatusExpired' => const Color(0xFFA91515),
+      'requestStatusCompleted' => const Color(0xFF718096),
+      'requestStatusCancelled' => const Color(0xFFB42318),
+      _ => isTerminal ? Colors.red.shade700 : AppColors.accent2,
+    };
+    final statusBackground = switch (statusKey) {
+      'requestStatusExpired' => const Color(0xFFFFD7D2),
+      'requestStatusCompleted' => const Color(0xFFF0F1FF),
+      _ => statusColor.withValues(alpha: 0.1),
+    };
     return Row(
       children: [
         _StatusBadge(
-          label: context.tr(
-            request.isCompleted
-                ? 'requestStatusExpired'
-                : request.isResponding
-                ? 'requestStatusInProgress'
-                : request.hasResponded == true
-                ? 'requestStatusResponded'
-                : 'requestStatusActive',
-          ),
+          label: context.tr(statusKey),
           color: statusColor,
-          icon: request.isCompleted
-              ? Icons.warning_amber_rounded
-              : Icons.circle,
+          backgroundColor: statusBackground,
+          icon: isTerminal ? Icons.warning_amber_rounded : Icons.circle,
         ),
         const SizedBox(width: 8),
         // Expanded(
@@ -319,18 +350,20 @@ class _StatusBadge extends StatelessWidget {
     required this.label,
     required this.color,
     required this.icon,
+    this.backgroundColor,
   });
 
   final String label;
   final Color color;
   final IconData icon;
+  final Color? backgroundColor;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
+        color: backgroundColor ?? color.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(20),
       ),
       child: Row(

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dawak/models/patient_profile.dart';
 import 'package:dawak/navigation/app_route_observer.dart';
 import 'package:dawak/network/one_signal_service.dart';
 import 'package:dawak/network/realtime_service.dart';
@@ -18,6 +19,9 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:geocoding/geocoding.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class PatientRequestPage extends StatefulWidget {
   const PatientRequestPage({
@@ -51,6 +55,7 @@ class _PatientRequestPageState extends State<PatientRequestPage>
   late final AuthSessionStorage _sessionStorage;
   final List<Map<String, dynamic>> _requests = [];
   final ImagePicker _imagePicker = ImagePicker();
+  final Geocoding _geocoding = Geocoding();
   late final AnimationController _connectedDotController;
   late final Animation<double> _connectedDotOpacity;
   StreamSubscription<Map<String, dynamic>>? _responseSubscription;
@@ -63,6 +68,7 @@ class _PatientRequestPageState extends State<PatientRequestPage>
   ModalRoute<dynamic>? _observedRoute;
   bool _isRouteVisible = false;
   bool _isAppForeground = true;
+  PatientProfile? _cachedProfile;
 
   RealtimeService? _realtimeService;
 
@@ -77,7 +83,7 @@ class _PatientRequestPageState extends State<PatientRequestPage>
     );
     _ownsViewModel = widget.viewModel == null;
     _patientViewModel = widget.viewModel ?? PatientViewModel();
-    _profileFuture = _patientViewModel.getProfile();
+    _profileFuture = _loadProfileAndCacheLocation();
     _sessionStorage = widget.sessionStorage ?? SecureAuthSessionStorage();
     _connectedDotController = AnimationController(
       vsync: this,
@@ -316,10 +322,16 @@ class _PatientRequestPageState extends State<PatientRequestPage>
   }
 
   Future<void> _openCreateRequestDialog() async {
+    if (!await _prepareLocationForRequest()) {
+      return;
+    }
     await _showCreateRequestSheet();
   }
 
   Future<void> _openPrescriptionRequest() async {
+    if (!await _prepareLocationForRequest()) {
+      return;
+    }
     final source = await showDialog<ImageSource>(
       context: context,
       builder: (context) => AlertDialog(
@@ -371,6 +383,248 @@ class _PatientRequestPageState extends State<PatientRequestPage>
       _showImageSelectionError();
     } on FileSystemException {
       _showImageSelectionError();
+    }
+  }
+
+  Future<PatientProfileResult> _loadProfileAndCacheLocation() async {
+    final result = await _patientViewModel.getProfile();
+    if (result.isSuccess && result.profile != null) {
+      _cachedProfile = result.profile;
+      await _saveLocation(
+        latitude: result.profile!.latitude,
+        longitude: result.profile!.longitude,
+        address: result.profile!.address,
+      );
+    }
+    return result;
+  }
+
+  Future<bool> _prepareLocationForRequest() async {
+    final savedLocation = await _readSavedLocation();
+    var permission = await Geolocator.checkPermission();
+    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+
+    if (!serviceEnabled ||
+        permission == LocationPermission.denied ||
+        permission == LocationPermission.deniedForever) {
+      final choice = await _showLocationPermissionDialog(
+        hasSavedLocation: savedLocation != null,
+      );
+      if (!mounted ||
+          choice != _LocationChoice.grant && choice != _LocationChoice.saved) {
+        return false;
+      }
+      if (choice == _LocationChoice.saved) {
+        return true;
+      }
+
+      if (!serviceEnabled) {
+        await Geolocator.openLocationSettings();
+        if (!mounted) return false;
+        _showLocationError('locationServiceDisabled');
+        return false;
+      }
+
+      permission = await Geolocator.requestPermission();
+      if (permission != LocationPermission.always &&
+          permission != LocationPermission.whileInUse) {
+        _showLocationError(
+          permission == LocationPermission.deniedForever
+              ? 'locationPermissionPermanentlyDenied'
+              : 'locationPermissionDenied',
+        );
+        return false;
+      }
+    }
+
+    try {
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+        ),
+      );
+      return _syncLocationAndContinue(position, savedLocation: savedLocation);
+    } on TimeoutException {
+      _showLocationError('locationUnavailable');
+      return savedLocation != null;
+    } catch (_) {
+      _showLocationError('locationUnavailable');
+      return savedLocation != null;
+    }
+  }
+
+  Future<_LocationChoice?> _showLocationPermissionDialog({
+    required bool hasSavedLocation,
+  }) {
+    return showDialog<_LocationChoice>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const AppText(text: 'locationPermissionTitle'),
+        content: const AppText(text: 'locationPermissionMessage'),
+        actions: [
+          if (hasSavedLocation)
+            TextButton(
+              onPressed: () =>
+                  Navigator.of(dialogContext).pop(_LocationChoice.saved),
+              child: const AppText(text: 'useSavedLocation'),
+            ),
+          TextButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(_LocationChoice.cancel),
+            child: const AppText(text: 'cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(_LocationChoice.grant),
+            child: const AppText(text: 'grantLocationAccess'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<bool> _syncLocationAndContinue(
+    Position position, {
+    required _SavedLocation? savedLocation,
+  }) async {
+    final latitude = position.latitude;
+    final longitude = position.longitude;
+    final isSameLocation =
+        savedLocation != null &&
+        (savedLocation.latitude - latitude).abs() < 0.000001 &&
+        (savedLocation.longitude - longitude).abs() < 0.000001;
+    if (isSameLocation) {
+      return true;
+    }
+
+    final profileResult = await _profileFuture;
+    final profile = profileResult.profile ?? _cachedProfile;
+    if (profile == null) {
+      _showLocationError('profileLoadFailed');
+      return false;
+    }
+
+    var address = profile.address ?? savedLocation?.address ?? '';
+    try {
+      final placemarks = await _geocoding.placemarkFromCoordinates(
+        latitude,
+        longitude,
+      );
+      if (placemarks.isNotEmpty) {
+        final placemark = placemarks.first;
+        final parts =
+            <String?>[
+                  placemark.name,
+                  placemark.street,
+                  placemark.subLocality,
+                  placemark.locality,
+                  placemark.subAdministrativeArea,
+                  placemark.administrativeArea,
+                  placemark.country,
+                ]
+                .whereType<String>()
+                .map((part) => part.trim())
+                .where((part) => part.isNotEmpty)
+                .toList();
+        if (parts.isNotEmpty) {
+          address = parts.join(', ');
+        }
+      }
+    } catch (_) {
+      // Keep the profile/saved address if reverse geocoding is unavailable.
+    }
+
+    if (!mounted) return false;
+    _showLocationLoadingDialog();
+    final updateResult = await _patientViewModel.updateProfile(
+      currentProfile: profile,
+      name: profile.name,
+      phone: profile.phone,
+      address: address,
+      latitude: latitude,
+      longitude: longitude,
+    );
+    if (mounted) {
+      Navigator.of(context, rootNavigator: true).pop();
+    }
+    if (!updateResult.isSuccess) {
+      _showLocationError('locationUpdateFailed');
+      return false;
+    }
+
+    _cachedProfile = updateResult.profile ?? profile;
+    await _saveLocation(
+      latitude: latitude,
+      longitude: longitude,
+      address: address,
+    );
+    return true;
+  }
+
+  void _showLocationLoadingDialog() {
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(
+        content: Row(
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(width: 16),
+            Expanded(child: AppText(text: 'updatingLocation')),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showLocationError(String key) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: AppText(text: key, color: Colors.white),
+      ),
+    );
+  }
+
+  Future<String> _locationKey(String suffix) async {
+    final userId = await _sessionStorage.readUserId();
+    return 'patient_location_${userId ?? 'current'}_$suffix';
+  }
+
+  Future<_SavedLocation?> _readSavedLocation() async {
+    final preferences = await SharedPreferences.getInstance();
+    final latitude = preferences.getDouble(await _locationKey('latitude'));
+    final longitude = preferences.getDouble(await _locationKey('longitude'));
+    if (latitude == null || longitude == null) return null;
+    return _SavedLocation(
+      latitude: latitude,
+      longitude: longitude,
+      address: preferences.getString(await _locationKey('address')),
+    );
+  }
+
+  Future<void> _saveLocation({
+    required double? latitude,
+    required double? longitude,
+    required String? address,
+  }) async {
+    final preferences = await SharedPreferences.getInstance();
+    final latitudeKey = await _locationKey('latitude');
+    final longitudeKey = await _locationKey('longitude');
+    final addressKey = await _locationKey('address');
+    if (latitude == null || longitude == null) {
+      await preferences.remove(latitudeKey);
+      await preferences.remove(longitudeKey);
+      await preferences.remove(addressKey);
+      return;
+    }
+    await preferences.setDouble(latitudeKey, latitude);
+    await preferences.setDouble(longitudeKey, longitude);
+    if (address?.trim().isNotEmpty == true) {
+      await preferences.setString(addressKey, address!.trim());
+    } else {
+      await preferences.remove(addressKey);
     }
   }
 
@@ -812,7 +1066,10 @@ class _PatientRequestPageState extends State<PatientRequestPage>
                   date: _formatRequestDate(context, request['created_at']),
                   acceptedCount: _responseCount(request, available: true),
                   rejectedCount: _responseCount(request, available: false),
-                  isActive: true,
+                  isActive:
+                      request['status'] == 'pending' ||
+                      request['status'] == 'active',
+                  status: request['status']?.toString(),
                   translateName: false,
                   translateDate: false,
                   onTap: () => _openRequestDetails(request),
@@ -822,6 +1079,20 @@ class _PatientRequestPageState extends State<PatientRequestPage>
       ),
     );
   }
+}
+
+enum _LocationChoice { grant, saved, cancel }
+
+class _SavedLocation {
+  const _SavedLocation({
+    required this.latitude,
+    required this.longitude,
+    this.address,
+  });
+
+  final double latitude;
+  final double longitude;
+  final String? address;
 }
 
 class _CreateRequestDialog extends StatefulWidget {

@@ -224,6 +224,8 @@ class PatientViewModel extends ChangeNotifier {
     required String name,
     required String phone,
     required String address,
+    double? latitude,
+    double? longitude,
     Uint8List? profileImageBytes,
     String? profileImageContentType,
   }) async {
@@ -252,6 +254,8 @@ class PatientViewModel extends ChangeNotifier {
         name: name.trim(),
         phone: phone.trim(),
         address: address.trim(),
+        latitude: latitude,
+        longitude: longitude,
         img: imageUrl,
       );
       final response = await _api.patch(
@@ -261,6 +265,10 @@ class PatientViewModel extends ChangeNotifier {
           'name': updatedProfile.name,
           'phone': updatedProfile.phone,
           'address': updatedProfile.address,
+          if (updatedProfile.latitude != null)
+            'latitude': updatedProfile.latitude,
+          if (updatedProfile.longitude != null)
+            'longitude': updatedProfile.longitude,
           'img': updatedProfile.img,
         },
       );
@@ -319,7 +327,73 @@ class PatientViewModel extends ChangeNotifier {
     }
   }
 
-  Future<PatientProfileResult> updateEmail({required String email}) async {
+  Future<PatientProfileResult> verifyEmail({
+    required PatientProfile currentProfile,
+    required String email,
+    required String otp,
+  }) async {
+    if (_isLoading) {
+      return const PatientProfileResult.failure(PatientProfileFailure.server);
+    }
+
+    _setLoading(true);
+    try {
+      final credentials = await _readCredentials();
+      if (credentials == null) {
+        return const PatientProfileResult.failure(
+          PatientProfileFailure.missingSession,
+        );
+      }
+
+      final response = await _api.patch(
+        ApiEndpoints.patientVerifyEmail,
+        headers: {
+          'Authorization': 'Bearer ${credentials.accessToken}',
+          if (credentials.refreshToken?.isNotEmpty == true)
+            'x-refresh-token': credentials.refreshToken!,
+        },
+        body: {'email': email.trim(), 'otp': otp.trim()},
+      );
+      final message = _messageFromBody(response.body);
+      if (!_isSuccessfulStatus(response.statusCode)) {
+        return PatientProfileResult.failure(
+          response.statusCode == 401
+              ? PatientProfileFailure.unauthorized
+              : PatientProfileFailure.server,
+          message: message,
+        );
+      }
+
+      final body = jsonDecode(response.body);
+      if (body is! Map<String, dynamic> || body['success'] != true) {
+        return PatientProfileResult.failure(
+          PatientProfileFailure.server,
+          message: message,
+        );
+      }
+      return PatientProfileResult.success(
+        currentProfile.copyWith(email: email.trim()),
+        message: message,
+      );
+    } on PlatformException {
+      return const PatientProfileResult.failure(PatientProfileFailure.storage);
+    } on http.ClientException {
+      return const PatientProfileResult.failure(
+        PatientProfileFailure.connection,
+      );
+    } on FormatException {
+      return const PatientProfileResult.failure(
+        PatientProfileFailure.invalidResponse,
+      );
+    } finally {
+      _setLoading(false);
+    }
+  }
+
+  Future<PatientProfileResult> updateEmail({
+    required String email,
+    PatientProfile? currentProfile,
+  }) async {
     if (_isLoading) {
       return const PatientProfileResult.failure(PatientProfileFailure.server);
     }
@@ -335,9 +409,15 @@ class PatientViewModel extends ChangeNotifier {
 
       final response = await _api.patch(
         ApiEndpoints.patientProfileEmail,
-        headers: {'Authorization': 'Bearer ${credentials.accessToken}'},
+        headers: {
+          'Authorization': 'Bearer ${credentials.accessToken}',
+          if (credentials.refreshToken?.isNotEmpty == true)
+            'x-refresh-token': credentials.refreshToken!,
+        },
         body: {'email': email.trim()},
       );
+
+      debugPrint("update email response: ${response.body.toString()}");
       if (!_isSuccessfulStatus(response.statusCode)) {
         return _failureForResponse(response);
       }
@@ -356,7 +436,9 @@ class PatientViewModel extends ChangeNotifier {
       }
 
       return PatientProfileResult.success(
-        PatientProfile.fromResponse(body),
+        currentProfile == null
+            ? PatientProfile.fromResponse(body)
+            : currentProfile.copyWith(email: email.trim()),
         message: _messageFromBody(response.body),
       );
     } on PlatformException catch (error) {
@@ -492,12 +574,13 @@ class PatientViewModel extends ChangeNotifier {
 
   Future<_PatientCredentials?> _readCredentials() async {
     final accessToken = await _sessionStorage.readAccessToken();
+    final refreshToken = await _sessionStorage.readRefreshToken();
     final userId = await _sessionStorage.readUserId();
     if (accessToken?.trim().isEmpty != false ||
         userId?.trim().isEmpty != false) {
       return null;
     }
-    return _PatientCredentials(accessToken!, userId!);
+    return _PatientCredentials(accessToken!, userId!, refreshToken);
   }
 
   PatientProfileResult _failureForResponse(http.Response response) {
@@ -560,8 +643,9 @@ class PatientViewModel extends ChangeNotifier {
 }
 
 class _PatientCredentials {
-  const _PatientCredentials(this.accessToken, this.userId);
+  const _PatientCredentials(this.accessToken, this.userId, this.refreshToken);
 
   final String accessToken;
   final String userId;
+  final String? refreshToken;
 }

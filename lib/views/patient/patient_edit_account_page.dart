@@ -1,6 +1,9 @@
 import 'dart:io';
+
+import 'package:dawak/extensions/context_ext.dart';
 import 'package:dawak/models/patient_profile.dart';
 import 'package:dawak/viewmodels/patient_viewmodel.dart';
+import 'package:dawak/views/authentication/select_address_page.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/views/views_constants/app_text_constants.dart';
 import 'package:dawak/views/widgets/app_text.dart';
@@ -32,6 +35,8 @@ class _PatientEditAccountPageState extends State<PatientEditAccountPage> {
   late final TextEditingController _emailController;
   late final TextEditingController _phoneController;
   late final TextEditingController _addressController;
+  double? _latitude;
+  double? _longitude;
   final _imagePicker = ImagePicker();
   Uint8List? _selectedImageBytes;
   String? _selectedImageContentType;
@@ -46,6 +51,8 @@ class _PatientEditAccountPageState extends State<PatientEditAccountPage> {
     _addressController = TextEditingController(
       text: widget.initialProfile.address ?? '',
     );
+    _latitude = widget.initialProfile.latitude;
+    _longitude = widget.initialProfile.longitude;
   }
 
   @override
@@ -71,6 +78,8 @@ class _PatientEditAccountPageState extends State<PatientEditAccountPage> {
       name: _nameController.text,
       phone: _phoneController.text,
       address: _addressController.text,
+      latitude: _latitude,
+      longitude: _longitude,
       profileImageBytes: _selectedImageBytes,
       profileImageContentType: _selectedImageContentType,
     );
@@ -140,6 +149,25 @@ class _PatientEditAccountPageState extends State<PatientEditAccountPage> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(context.tr('profileImagePickFailed'))),
     );
+  }
+
+  Future<void> _selectAddress() async {
+    final initialSelection = _latitude == null || _longitude == null
+        ? null
+        : SelectedAddress(
+            latitude: _latitude!,
+            longitude: _longitude!,
+            address: _addressController.text,
+          );
+    final selection = await context.push<SelectedAddress>(
+      SelectAddressPage(initialSelection: initialSelection),
+    );
+    if (!mounted || selection == null) return;
+    setState(() {
+      _addressController.text = selection.address;
+      _latitude = selection.latitude;
+      _longitude = selection.longitude;
+    });
   }
 
   Widget _avatar({int size = 88}) {
@@ -223,6 +251,7 @@ class _PatientEditAccountPageState extends State<PatientEditAccountPage> {
     TextInputType? keyboardType,
     String? Function(String?)? validator,
     bool readOnly = false,
+    VoidCallback? onTap,
   }) {
     return Column(
       mainAxisAlignment: .start,
@@ -234,6 +263,7 @@ class _PatientEditAccountPageState extends State<PatientEditAccountPage> {
           textAlign: TextAlign.start,
           keyboardType: keyboardType,
           readOnly: readOnly,
+          onTap: onTap,
           style: AppTextConstants.bodyStyle(
             context,
           ).copyWith(color: AppColors.primary, fontSize: 15),
@@ -360,6 +390,8 @@ class _PatientEditAccountPageState extends State<PatientEditAccountPage> {
                             label: context.tr('address'),
                             icon: Icons.location_on_outlined,
                             keyboardType: TextInputType.streetAddress,
+                            readOnly: true,
+                            onTap: _selectAddress,
                           ),
                         ],
                       ),

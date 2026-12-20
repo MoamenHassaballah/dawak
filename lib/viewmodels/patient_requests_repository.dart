@@ -36,19 +36,102 @@ class PatientRequestsPageResult {
   bool get isSuccess => failure == null;
 }
 
+class PatientRequestDetailsResult {
+  const PatientRequestDetailsResult.success(this.request) : failure = null;
+
+  const PatientRequestDetailsResult.failure(this.failure) : request = null;
+
+  final Map<String, dynamic>? request;
+  final PatientRequestsFailure? failure;
+
+  bool get isSuccess => failure == null && request != null;
+}
+
 class PatientRequestsRepository {
-  PatientRequestsRepository({
-    BaseApi? api,
-    AuthSessionStorage? sessionStorage,
-  }) : _api = api ?? BaseApi(),
-       _ownsApi = api == null,
-       _sessionStorage = sessionStorage ?? SecureAuthSessionStorage();
+  PatientRequestsRepository({BaseApi? api, AuthSessionStorage? sessionStorage})
+    : _api = api ?? BaseApi(),
+      _ownsApi = api == null,
+      _sessionStorage = sessionStorage ?? SecureAuthSessionStorage();
 
   static const pageSize = 20;
 
   final BaseApi _api;
   final bool _ownsApi;
   final AuthSessionStorage _sessionStorage;
+
+  Future<PatientRequestDetailsResult> getRequestDetails({
+    required Object requestId,
+  }) async {
+    try {
+      final accessToken = await _sessionStorage.readAccessToken();
+      if (accessToken?.trim().isNotEmpty != true) {
+        return const PatientRequestDetailsResult.failure(
+          PatientRequestsFailure.missingSession,
+        );
+      }
+
+      final response = await _api.get(
+        '${ApiEndpoints.patientRequestDetails}/${Uri.encodeComponent(requestId.toString())}',
+        headers: {'Authorization': 'Bearer ${accessToken!.trim()}'},
+      );
+      if (response.statusCode == 401) {
+        return const PatientRequestDetailsResult.failure(
+          PatientRequestsFailure.unauthorized,
+        );
+      }
+      if (response.statusCode == 403) {
+        return const PatientRequestDetailsResult.failure(
+          PatientRequestsFailure.forbidden,
+        );
+      }
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return const PatientRequestDetailsResult.failure(
+          PatientRequestsFailure.server,
+        );
+      }
+
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic> ||
+          (decoded['message'] != true && decoded['status'] != true)) {
+        return const PatientRequestDetailsResult.failure(
+          PatientRequestsFailure.invalidResponse,
+        );
+      }
+      final data = decoded['data'];
+      if (data is! Map) {
+        return const PatientRequestDetailsResult.failure(
+          PatientRequestsFailure.invalidResponse,
+        );
+      }
+
+      final request = Map<String, dynamic>.from(data);
+      request['visited_pharmacies'] = _normalizeMapList(
+        request['visited_pharmacies'],
+      );
+      request['responses'] = _normalizeMapList(request['responses']);
+      return PatientRequestDetailsResult.success(request);
+    } on PlatformException {
+      return const PatientRequestDetailsResult.failure(
+        PatientRequestsFailure.storage,
+      );
+    } on http.ClientException {
+      return const PatientRequestDetailsResult.failure(
+        PatientRequestsFailure.connection,
+      );
+    } on FormatException {
+      return const PatientRequestDetailsResult.failure(
+        PatientRequestsFailure.invalidResponse,
+      );
+    }
+  }
+
+  List<Map<String, dynamic>> _normalizeMapList(Object? value) {
+    if (value == null) return <Map<String, dynamic>>[];
+    if (value is! List || value.any((item) => item is! Map)) {
+      return <Map<String, dynamic>>[];
+    }
+    return value.map((item) => Map<String, dynamic>.from(item as Map)).toList();
+  }
 
   Future<PatientRequestsPageResult> getRequests({
     required int page,

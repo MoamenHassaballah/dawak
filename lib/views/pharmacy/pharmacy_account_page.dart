@@ -2,6 +2,8 @@ import 'package:dawak/extensions/context_ext.dart';
 import 'package:dawak/models/pharmacy_profile.dart';
 import 'package:dawak/network/one_signal_service.dart';
 import 'package:dawak/storage/auth_session_storage.dart';
+import 'package:dawak/viewmodels/auth_viewmodel.dart';
+import 'package:dawak/views/authentication/password_recovery_flow.dart';
 import 'package:dawak/views/authentication/login_screen.dart';
 import 'package:dawak/views/pharmacy/pharmacy_edit_account_page.dart';
 import 'package:dawak/views/pharmacy/pharmacy_account_update_sheets.dart';
@@ -13,6 +15,7 @@ import 'package:dawak/viewmodels/pharmacy_viewmodel.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 
 class PharmacyAccountPage extends StatefulWidget {
   const PharmacyAccountPage({super.key, this.sessionStorage, this.viewModel});
@@ -135,8 +138,8 @@ class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
     final updatedProfile = await showPharmacyEmailUpdateSheet(
       context,
       initialEmail: profile.email,
-      onUpdate: (email) =>
-          _viewModel.updateEmail(currentProfile: profile, email: email),
+      onUpdateWithCredentials: (currentEmail, newEmail, password) =>
+          _updatePharmacyEmail(profile, currentEmail, newEmail, password),
       onSessionExpired: _handleExpiredSession,
     );
     if (!mounted || updatedProfile == null) {
@@ -148,9 +151,99 @@ class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
         PharmacyProfileResult.success(updatedProfile),
       );
     });
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(context.tr('emailUpdateSuccess'))));
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const AppText(text: 'emailUpdateSuccessTitle'),
+        content: const AppText(text: 'emailUpdateSuccess'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const AppText(text: 'ok'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<PharmacyProfileResult> _updatePharmacyEmail(
+    PharmacyProfile profile,
+    String currentEmail,
+    String newEmail,
+    String password,
+  ) async {
+    final authViewModel = context.read<AuthViewModel>();
+    final otpSendFailedMessage = context.tr('emailOtpSendFailed');
+    final loginResult = await authViewModel.login(
+      email: currentEmail,
+      password: password,
+    );
+    if (!loginResult.isSuccess) {
+      return PharmacyProfileResult.failure(
+        PharmacyProfileFailure.server,
+        message: _emailUpdateLoginError(loginResult),
+      );
+    }
+
+    final emailUpdateResult = await _viewModel.updateEmail(
+      currentProfile: profile,
+      email: newEmail,
+    );
+    if (!emailUpdateResult.isSuccess) {
+      return PharmacyProfileResult.failure(
+        PharmacyProfileFailure.server,
+        message: emailUpdateResult.message ?? otpSendFailedMessage,
+      );
+    }
+
+    if (!mounted) {
+      return const PharmacyProfileResult.failure(PharmacyProfileFailure.server);
+    }
+    final otpVerificationFailedMessage = context.tr(
+      'emailOtpVerificationFailed',
+    );
+    final verification = await context.push<PharmacyProfile>(
+      OtpVerificationScreen<PharmacyProfile>(
+        email: newEmail,
+        onVerify: (otp) async {
+          final fallbackMessage = otpVerificationFailedMessage;
+          final result = await _viewModel.verifyEmail(
+            currentProfile: profile,
+            email: newEmail,
+            otp: otp,
+          );
+          if (result.isSuccess && result.profile != null) {
+            return OtpVerificationResult.success(result.profile!);
+          }
+          return OtpVerificationResult.failure(
+            result.message ?? fallbackMessage,
+          );
+        },
+        onResend: (email) => authViewModel.resendSignupOtp(email: email),
+        onSuccessCallback: (screenContext, response) async {
+          screenContext.pop(response);
+        },
+      ),
+    );
+    if (!mounted || verification == null) {
+      return const PharmacyProfileResult.failure(PharmacyProfileFailure.server);
+    }
+
+    return PharmacyProfileResult.success(verification);
+  }
+
+  String _emailUpdateLoginError(LoginResult result) {
+    final serverMessage = result.response?.message?.trim();
+    if (serverMessage?.isNotEmpty == true) {
+      return serverMessage!;
+    }
+    return switch (result.failure) {
+      LoginFailure.connection => context.tr('profileConnectionError'),
+      LoginFailure.invalidCredentials => context.tr('loginInvalidCredentials'),
+      LoginFailure.rateLimited => context.tr('loginRateLimited'),
+      _ => context.tr('emailCredentialsInvalid'),
+    };
   }
 
   Future<void> _openPasswordUpdate() async {

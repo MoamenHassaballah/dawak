@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:dawak/extensions/context_ext.dart';
 import 'package:dawak/models/pharmacy_profile.dart';
 import 'package:dawak/viewmodels/pharmacy_viewmodel.dart';
+import 'package:dawak/views/authentication/select_address_page.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/views/views_constants/app_text_constants.dart';
 import 'package:dawak/views/widgets/session_expired_dialog.dart';
@@ -34,6 +36,8 @@ class _PharmacyEditAccountPageState extends State<PharmacyEditAccountPage> {
   late final TextEditingController _emailController;
   late final TextEditingController _phoneController;
   late final TextEditingController _addressController;
+  double? _latitude;
+  double? _longitude;
   final _imagePicker = ImagePicker();
   Uint8List? _selectedImageBytes;
   String? _selectedImageContentType;
@@ -51,6 +55,8 @@ class _PharmacyEditAccountPageState extends State<PharmacyEditAccountPage> {
     _addressController = TextEditingController(
       text: widget.initialProfile.address,
     );
+    _latitude = widget.initialProfile.latitude;
+    _longitude = widget.initialProfile.longitude;
   }
 
   @override
@@ -71,6 +77,7 @@ class _PharmacyEditAccountPageState extends State<PharmacyEditAccountPage> {
     String? Function(String?)? validator,
     bool readOnly = false,
     int maxLines = 1,
+    VoidCallback? onTap,
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
@@ -78,6 +85,7 @@ class _PharmacyEditAccountPageState extends State<PharmacyEditAccountPage> {
         controller: controller,
         keyboardType: keyboardType,
         readOnly: readOnly,
+        onTap: onTap,
         maxLines: maxLines,
         validator: validator,
         style: AppTextConstants.bodyStyle(
@@ -113,6 +121,8 @@ class _PharmacyEditAccountPageState extends State<PharmacyEditAccountPage> {
       description: _descriptionController.text,
       phone: _phoneController.text,
       address: _addressController.text,
+      latitude: _latitude,
+      longitude: _longitude,
       profileImageBytes: _selectedImageBytes,
       profileImageContentType: _selectedImageContentType,
     );
@@ -180,6 +190,25 @@ class _PharmacyEditAccountPageState extends State<PharmacyEditAccountPage> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(context.tr('profileImagePickFailed'))),
     );
+  }
+
+  Future<void> _selectAddress() async {
+    final initialSelection = _latitude == null || _longitude == null
+        ? null
+        : SelectedAddress(
+            latitude: _latitude!,
+            longitude: _longitude!,
+            address: _addressController.text,
+          );
+    final selection = await context.push<SelectedAddress>(
+      SelectAddressPage(initialSelection: initialSelection),
+    );
+    if (!mounted || selection == null) return;
+    setState(() {
+      _addressController.text = selection.address;
+      _latitude = selection.latitude;
+      _longitude = selection.longitude;
+    });
   }
 
   Widget _avatar() {
@@ -387,6 +416,8 @@ class _PharmacyEditAccountPageState extends State<PharmacyEditAccountPage> {
                               label: 'address',
                               icon: Icons.location_on_outlined,
                               keyboardType: TextInputType.streetAddress,
+                              readOnly: true,
+                              onTap: _selectAddress,
                             ),
                           ],
                         ),

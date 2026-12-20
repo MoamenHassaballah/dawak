@@ -9,7 +9,13 @@ import 'package:flutter/material.dart';
 Future<PharmacyProfile?> showPharmacyEmailUpdateSheet(
   BuildContext context, {
   required String initialEmail,
-  required Future<PharmacyProfileResult> Function(String email) onUpdate,
+  Future<PharmacyProfileResult> Function(String email)? onUpdate,
+  Future<PharmacyProfileResult> Function(
+    String currentEmail,
+    String newEmail,
+    String password,
+  )?
+  onUpdateWithCredentials,
   required Future<void> Function() onSessionExpired,
 }) {
   return showModalBottomSheet<PharmacyProfile>(
@@ -19,6 +25,7 @@ Future<PharmacyProfile?> showPharmacyEmailUpdateSheet(
     builder: (_) => _PharmacyEmailUpdateSheet(
       initialEmail: initialEmail,
       onUpdate: onUpdate,
+      onUpdateWithCredentials: onUpdateWithCredentials,
       onSessionExpired: onSessionExpired,
     ),
   );
@@ -47,12 +54,19 @@ Future<bool?> showPharmacyPasswordUpdateSheet(
 class _PharmacyEmailUpdateSheet extends StatefulWidget {
   const _PharmacyEmailUpdateSheet({
     required this.initialEmail,
-    required this.onUpdate,
+    this.onUpdate,
+    this.onUpdateWithCredentials,
     required this.onSessionExpired,
   });
 
   final String initialEmail;
-  final Future<PharmacyProfileResult> Function(String email) onUpdate;
+  final Future<PharmacyProfileResult> Function(String email)? onUpdate;
+  final Future<PharmacyProfileResult> Function(
+    String currentEmail,
+    String newEmail,
+    String password,
+  )?
+  onUpdateWithCredentials;
   final Future<void> Function() onSessionExpired;
 
   @override
@@ -63,18 +77,25 @@ class _PharmacyEmailUpdateSheet extends StatefulWidget {
 class _PharmacyEmailUpdateSheetState extends State<_PharmacyEmailUpdateSheet> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _emailController;
+  late final TextEditingController _currentEmailController;
+  late final TextEditingController _passwordController;
+  bool _isPasswordObscured = true;
   bool _isSaving = false;
   String? _errorMessage;
 
   @override
   void initState() {
     super.initState();
-    _emailController = TextEditingController(text: widget.initialEmail);
+    _emailController = TextEditingController();
+    _currentEmailController = TextEditingController(text: widget.initialEmail);
+    _passwordController = TextEditingController();
   }
 
   @override
   void dispose() {
     _emailController.dispose();
+    _currentEmailController.dispose();
+    _passwordController.dispose();
     super.dispose();
   }
 
@@ -88,7 +109,13 @@ class _PharmacyEmailUpdateSheetState extends State<_PharmacyEmailUpdateSheet> {
       _isSaving = true;
       _errorMessage = null;
     });
-    final result = await widget.onUpdate(_emailController.text.trim());
+    final result = widget.onUpdateWithCredentials != null
+        ? await widget.onUpdateWithCredentials!(
+            _currentEmailController.text.trim(),
+            _emailController.text.trim(),
+            _passwordController.text,
+          )
+        : await widget.onUpdate!(_emailController.text.trim());
     if (!mounted) {
       return;
     }
@@ -117,20 +144,45 @@ class _PharmacyEmailUpdateSheetState extends State<_PharmacyEmailUpdateSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (widget.onUpdateWithCredentials != null) ...[
+              TextFormField(
+                controller: _currentEmailController,
+                readOnly: true,
+                decoration: _inputDecoration(
+                  context: context,
+                  label: 'currentEmail',
+                  icon: Icons.email_outlined,
+                ).copyWith(fillColor: AppColors.background),
+              ),
+              const SizedBox(height: 14),
+            ],
             TextFormField(
               controller: _emailController,
-              autofocus: true,
+              autofocus: widget.onUpdateWithCredentials == null,
               keyboardType: TextInputType.emailAddress,
-              textInputAction: TextInputAction.done,
-              onFieldSubmitted: (_) => _submit(),
+              textInputAction: widget.onUpdateWithCredentials == null
+                  ? TextInputAction.done
+                  : TextInputAction.next,
+              onFieldSubmitted: widget.onUpdateWithCredentials == null
+                  ? (_) => _submit()
+                  : null,
               decoration: _inputDecoration(
                 context: context,
-                label: 'email',
-                icon: Icons.email_outlined,
+                label: widget.onUpdateWithCredentials == null
+                    ? 'email'
+                    : 'newEmail',
+                icon: widget.onUpdateWithCredentials == null
+                    ? Icons.email_outlined
+                    : Icons.mark_email_read_outlined,
               ),
               validator: (value) {
                 if (value == null || value.trim().isEmpty) {
                   return context.tr('emailRequired');
+                }
+                if (widget.onUpdateWithCredentials != null &&
+                    value.trim().toLowerCase() ==
+                    _currentEmailController.text.trim().toLowerCase()) {
+                  return context.tr('newEmailMustBeDifferent');
                 }
                 if (!RegExp(
                   r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
@@ -140,6 +192,32 @@ class _PharmacyEmailUpdateSheetState extends State<_PharmacyEmailUpdateSheet> {
                 return null;
               },
             ),
+            if (widget.onUpdateWithCredentials != null) ...[
+              const SizedBox(height: 14),
+              TextFormField(
+                controller: _passwordController,
+              obscureText: _isPasswordObscured,
+              textInputAction: TextInputAction.done,
+              decoration: _inputDecoration(
+                context: context,
+                label: 'password',
+                icon: Icons.lock_outline,
+                suffixIcon: IconButton(
+                  onPressed: () => setState(
+                    () => _isPasswordObscured = !_isPasswordObscured,
+                  ),
+                  icon: Icon(
+                    _isPasswordObscured
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                  ),
+                ),
+              ),
+              validator: (value) => value == null || value.isEmpty
+                  ? context.tr('passwordRequired')
+                  : null,
+              ),
+            ],
             if (_errorMessage != null) ...[
               const SizedBox(height: 12),
               _ErrorMessage(message: _errorMessage!),

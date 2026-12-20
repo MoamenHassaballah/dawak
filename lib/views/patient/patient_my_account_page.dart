@@ -2,6 +2,8 @@ import 'package:dawak/extensions/context_ext.dart';
 import 'package:dawak/models/patient_profile.dart';
 import 'package:dawak/network/one_signal_service.dart';
 import 'package:dawak/storage/auth_session_storage.dart';
+import 'package:dawak/viewmodels/auth_viewmodel.dart';
+import 'package:dawak/views/authentication/password_recovery_flow.dart';
 import 'package:dawak/views/authentication/login_screen.dart';
 import 'package:dawak/views/patient/patient_edit_account_page.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
@@ -12,6 +14,7 @@ import 'package:dawak/viewmodels/patient_viewmodel.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 
 class PatientMyAccountPage extends StatefulWidget {
   const PatientMyAccountPage({super.key, this.sessionStorage, this.viewModel});
@@ -142,7 +145,8 @@ class _PatientMyAccountPageState extends State<PatientMyAccountPage> {
       useSafeArea: true,
       builder: (context) => _ChangeEmailBottomSheet(
         initialEmail: profile.email,
-        onUpdate: (email) => _patientViewModel.updateEmail(email: email),
+        onUpdate: (currentEmail, newEmail, password) =>
+            _updatePatientEmail(profile, currentEmail, newEmail, password),
         onSessionExpired: _handleExpiredSession,
       ),
     );
@@ -151,9 +155,101 @@ class _PatientMyAccountPageState extends State<PatientMyAccountPage> {
       return;
     }
     setState(() => _profile = updatedProfile);
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(context.tr('emailUpdateSuccess'))));
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const AppText(text: 'emailUpdateSuccessTitle'),
+        content: const AppText(text: 'emailUpdateSuccess'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const AppText(text: 'ok'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<PatientProfileResult> _updatePatientEmail(
+    PatientProfile profile,
+    String currentEmail,
+    String newEmail,
+    String password,
+  ) async {
+    final authViewModel = context.read<AuthViewModel>();
+    final otpSendFailedMessage = context.tr('emailOtpSendFailed');
+    final loginResult = await authViewModel.login(
+      email: currentEmail,
+      password: password,
+    );
+
+    debugPrint("update email login result: ${loginResult.isSuccess}");
+    if (!loginResult.isSuccess) {
+      return PatientProfileResult.failure(
+        PatientProfileFailure.server,
+        message: _emailUpdateLoginError(loginResult),
+      );
+    }
+
+    final emailUpdateResult = await _patientViewModel.updateEmail(
+      email: newEmail,
+      currentProfile: profile,
+    );
+    if (!emailUpdateResult.isSuccess) {
+      return PatientProfileResult.failure(
+        PatientProfileFailure.server,
+        message: emailUpdateResult.message ?? otpSendFailedMessage,
+      );
+    }
+
+    if (!mounted) {
+      return const PatientProfileResult.failure(PatientProfileFailure.server);
+    }
+    final otpVerificationFailedMessage = context.tr(
+      'emailOtpVerificationFailed',
+    );
+    final verification = await context.push<PatientProfile>(
+      OtpVerificationScreen<PatientProfile>(
+        email: newEmail,
+        onVerify: (otp) async {
+          final fallbackMessage = otpVerificationFailedMessage;
+          final result = await _patientViewModel.verifyEmail(
+            currentProfile: profile,
+            email: newEmail,
+            otp: otp,
+          );
+          if (result.isSuccess && result.profile != null) {
+            return OtpVerificationResult.success(result.profile!);
+          }
+          return OtpVerificationResult.failure(
+            result.message ?? fallbackMessage,
+          );
+        },
+        onResend: (email) => authViewModel.resendSignupOtp(email: email),
+        onSuccessCallback: (screenContext, response) async {
+          screenContext.pop(response);
+        },
+      ),
+    );
+    if (!mounted || verification == null) {
+      return const PatientProfileResult.failure(PatientProfileFailure.server);
+    }
+
+    return PatientProfileResult.success(verification);
+  }
+
+  String _emailUpdateLoginError(LoginResult result) {
+    final serverMessage = result.response?.message?.trim();
+    if (serverMessage?.isNotEmpty == true) {
+      return serverMessage!;
+    }
+    return switch (result.failure) {
+      LoginFailure.connection => context.tr('profileConnectionError'),
+      LoginFailure.invalidCredentials => context.tr('loginInvalidCredentials'),
+      LoginFailure.rateLimited => context.tr('loginRateLimited'),
+      _ => context.tr('emailCredentialsInvalid'),
+    };
   }
 
   Future<void> _openPasswordUpdateSheet() async {
@@ -534,7 +630,12 @@ class _ChangeEmailBottomSheet extends StatefulWidget {
   });
 
   final String initialEmail;
-  final Future<PatientProfileResult> Function(String email) onUpdate;
+  final Future<PatientProfileResult> Function(
+    String currentEmail,
+    String newEmail,
+    String password,
+  )
+  onUpdate;
   final Future<void> Function() onSessionExpired;
 
   @override
@@ -545,18 +646,25 @@ class _ChangeEmailBottomSheet extends StatefulWidget {
 class _ChangeEmailBottomSheetState extends State<_ChangeEmailBottomSheet> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _emailController;
+  late final TextEditingController _currentEmailController;
+  late final TextEditingController _passwordController;
+  bool _isPasswordObscured = true;
   bool _isSaving = false;
   String? _errorMessage;
 
   @override
   void initState() {
     super.initState();
-    _emailController = TextEditingController(text: widget.initialEmail);
+    _emailController = TextEditingController();
+    _currentEmailController = TextEditingController(text: widget.initialEmail);
+    _passwordController = TextEditingController();
   }
 
   @override
   void dispose() {
     _emailController.dispose();
+    _currentEmailController.dispose();
+    _passwordController.dispose();
     super.dispose();
   }
 
@@ -569,7 +677,11 @@ class _ChangeEmailBottomSheetState extends State<_ChangeEmailBottomSheet> {
       _isSaving = true;
       _errorMessage = null;
     });
-    final result = await widget.onUpdate(_emailController.text.trim());
+    final result = await widget.onUpdate(
+      _currentEmailController.text.trim(),
+      _emailController.text.trim(),
+      _passwordController.text,
+    );
     if (!mounted) {
       return;
     }
@@ -620,22 +732,34 @@ class _ChangeEmailBottomSheetState extends State<_ChangeEmailBottomSheet> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  context.tr('changeEmail'),
+                AppText(
+                  text: 'changeEmail',
                   style: AppTextConstants.subheadingStyle(
                     context,
                   ).copyWith(color: AppColors.primary, fontSize: 20),
                 ),
                 const SizedBox(height: 18),
                 TextFormField(
-                  controller: _emailController,
-                  autofocus: true,
-                  keyboardType: TextInputType.emailAddress,
-                  textInputAction: TextInputAction.done,
-                  onFieldSubmitted: (_) => _submit(),
+                  controller: _currentEmailController,
+                  readOnly: true,
                   decoration: InputDecoration(
-                    labelText: context.tr('email'),
+                    label: const AppText(text: 'currentEmail'),
                     prefixIcon: const Icon(Icons.email_outlined),
+                    filled: true,
+                    fillColor: AppColors.background,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: _emailController,
+                  keyboardType: TextInputType.emailAddress,
+                  textInputAction: TextInputAction.next,
+                  decoration: InputDecoration(
+                    label: const AppText(text: 'newEmail'),
+                    prefixIcon: const Icon(Icons.mark_email_read_outlined),
                     filled: true,
                     fillColor: Colors.white,
                     border: OutlineInputBorder(
@@ -646,6 +770,10 @@ class _ChangeEmailBottomSheetState extends State<_ChangeEmailBottomSheet> {
                     if (value == null || value.trim().isEmpty) {
                       return context.tr('emailRequired');
                     }
+                    if (value.trim().toLowerCase() ==
+                        _currentEmailController.text.trim().toLowerCase()) {
+                      return context.tr('newEmailMustBeDifferent');
+                    }
                     if (!RegExp(
                       r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
                     ).hasMatch(value.trim())) {
@@ -653,6 +781,34 @@ class _ChangeEmailBottomSheetState extends State<_ChangeEmailBottomSheet> {
                     }
                     return null;
                   },
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: _passwordController,
+                  obscureText: _isPasswordObscured,
+                  textInputAction: TextInputAction.done,
+                  decoration: InputDecoration(
+                    label: const AppText(text: 'password'),
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    suffixIcon: IconButton(
+                      onPressed: () => setState(
+                        () => _isPasswordObscured = !_isPasswordObscured,
+                      ),
+                      icon: Icon(
+                        _isPasswordObscured
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                      ),
+                    ),
+                    filled: true,
+                    fillColor: Colors.white,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  validator: (value) => value == null || value.isEmpty
+                      ? context.tr('passwordRequired')
+                      : null,
                 ),
                 if (_errorMessage != null) ...[
                   const SizedBox(height: 12),

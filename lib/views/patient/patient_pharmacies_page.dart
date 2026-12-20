@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:dawak/network/api_endpoints.dart';
 import 'package:dawak/network/base_api.dart';
@@ -12,6 +13,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:geolocator/geolocator.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class PatientPharmaciesPage extends StatefulWidget {
@@ -46,6 +48,8 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
   bool _isLoadingInitial = true;
   bool _isLoadingMore = false;
   String _searchQuery = '';
+  String? _sort;
+  Position? _userPosition;
   String? _initialError;
   String? _loadMoreError;
 
@@ -102,6 +106,117 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
     }
   }
 
+  Future<void> _openFilter() async {
+    final selectedSort = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AppColors.stroke,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+              const SizedBox(height: 20),
+              AppText(
+                text: 'filterPharmacies',
+                style: AppTextConstants.subheadingStyle(sheetContext),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
+              ...['latest', 'oldest', 'nearest', 'farthest'].map(
+                (sort) => RadioListTile<String>(
+                  value: sort,
+                  groupValue: _sort ?? 'latest',
+                  activeColor: AppColors.primary,
+                  contentPadding: EdgeInsets.zero,
+                  title: AppText(text: sort),
+                  onChanged: (value) => Navigator.of(sheetContext).pop(value),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (!mounted || selectedSort == null || selectedSort == _sort) {
+      return;
+    }
+
+    if (selectedSort == 'nearest' || selectedSort == 'farthest') {
+      final position = await _getUserPosition();
+      if (!mounted || position == null) {
+        return;
+      }
+      _userPosition = position;
+    }
+
+    setState(() => _sort = selectedSort);
+    _loadPage(reset: true);
+  }
+
+  Future<Position?> _getUserPosition() async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        _showLocationError('locationServiceDisabled');
+        return null;
+      }
+
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.unableToDetermine) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied) {
+        _showLocationError('locationPermissionDenied');
+        return null;
+      }
+      if (permission == LocationPermission.deniedForever) {
+        _showLocationError('locationPermissionPermanentlyDenied');
+        return null;
+      }
+
+      return await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 20),
+        ),
+      );
+    } on TimeoutException {
+      _showLocationError('locationTimeout');
+    } on LocationServiceDisabledException {
+      _showLocationError('locationServiceDisabled');
+    } on PermissionDeniedException {
+      _showLocationError('locationPermissionDenied');
+    } on PlatformException {
+      _showLocationError('locationUnavailable');
+    } catch (error) {
+      debugPrint('Could not get user location for pharmacy sorting: $error');
+      _showLocationError('locationUnavailable');
+    }
+    return null;
+  }
+
+  void _showLocationError(String key) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: AppText(text: key)));
+  }
+
   Future<void> _loadPage({required bool reset}) async {
     if (!reset && (_isLoadingInitial || _isLoadingMore || !_hasNextPage)) {
       return;
@@ -148,6 +263,12 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
           'page': '$page',
           'limit': '$_pageSize',
           if (_searchQuery.isNotEmpty) 'search': _searchQuery,
+          if (_sort != null) 'sort': _sort!,
+          if ((_sort == 'nearest' || _sort == 'farthest') &&
+              _userPosition != null) ...{
+            'latitude': '${_userPosition!.latitude}',
+            'longitude': '${_userPosition!.longitude}',
+          },
         };
         final endpoint = Uri(
           path: ApiEndpoints.pharmacies,
@@ -372,14 +493,20 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
       child: Column(
         children: [
           Row(
+            textDirection: ui.TextDirection.ltr,
             children: [
+              IconButton(
+                onPressed: _openFilter,
+                tooltip: context.tr('filterPharmacies'),
+                icon: Icon(Icons.tune, color: AppColors.primary),
+              ),
+              const Spacer(),
               AppText(
                 text: 'pharmacies',
                 style: AppTextConstants.headingStyle(
                   context,
                 ).copyWith(fontSize: 24),
               ),
-              const Spacer(),
             ],
           ),
           const SizedBox(height: 8),
@@ -410,11 +537,6 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
             onChanged: _onSearchChanged,
             onSubmitted: _submitSearch,
             onTapOutside: (_) => FocusScope.of(context).unfocus(),
-          ),
-          const SizedBox(height: 4),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Icon(Icons.tune, color: AppColors.primary),
           ),
           const SizedBox(height: 4),
           Expanded(child: _buildPharmacyList()),

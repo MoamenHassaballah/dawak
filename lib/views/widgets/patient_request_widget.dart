@@ -1,5 +1,6 @@
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/views/views_constants/app_text_constants.dart';
+import 'package:dawak/views/widgets/app_text.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 
@@ -14,6 +15,7 @@ class PatientRequestWidget extends StatelessWidget {
     this.translateName = true,
     this.translateDate = true,
     this.onTap,
+    this.status,
   });
 
   final String name;
@@ -24,6 +26,7 @@ class PatientRequestWidget extends StatelessWidget {
   final bool translateName;
   final bool translateDate;
   final VoidCallback? onTap;
+  final String? status;
 
   @override
   Widget build(BuildContext context) {
@@ -54,7 +57,7 @@ class PatientRequestWidget extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 12),
-              _RequestState(isActive: isActive),
+              _RequestState(isActive: isActive, status: status),
             ],
           ),
           const SizedBox(height: 8),
@@ -138,33 +141,60 @@ class PatientRequestWidget extends StatelessWidget {
 }
 
 class _RequestState extends StatelessWidget {
-  const _RequestState({required this.isActive});
+  const _RequestState({required this.isActive, this.status});
 
   final bool isActive;
+  final String? status;
 
   @override
   Widget build(BuildContext context) {
+    final normalizedStatus = status?.trim().toLowerCase();
+    final statusKey = switch (normalizedStatus) {
+      'pending' => 'requestStatusPending',
+      'active' || 'searching' || 'in_progress' => 'requestStatusActive',
+      'expired' => 'requestStatusExpired',
+      'completed' || 'complete' => 'requestStatusCompleted',
+      'cancelled' || 'canceled' => 'requestStatusCancelled',
+      _ => isActive ? 'requestStatusActive' : 'requestStatusCompleted',
+    };
+    final isTerminal = switch (normalizedStatus) {
+      'expired' || 'completed' || 'complete' || 'cancelled' || 'canceled' =>
+        true,
+      'pending' || 'active' || 'searching' || 'in_progress' => false,
+      _ => !isActive,
+    };
+    final statusColor = switch (statusKey) {
+      'requestStatusPending' => const Color(0xFFD88900),
+      'requestStatusActive' => const Color(0xFF007A61),
+      'requestStatusExpired' => const Color(0xFFA91515),
+      'requestStatusCompleted' => const Color(0xFF718096),
+      'requestStatusCancelled' => const Color(0xFFB42318),
+      _ => isTerminal ? Colors.red.shade700 : AppColors.primary,
+    };
+    final statusBackground = switch (statusKey) {
+      'requestStatusExpired' => const Color(0xFFFFD7D2),
+      'requestStatusCompleted' => const Color(0xFFF0F1FF),
+      _ => statusColor.withValues(alpha: 0.12),
+    };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: isActive ? const Color(0xFFD5F8EC) : const Color(0xFFF0F1FF),
+        color: statusBackground,
         borderRadius: BorderRadius.circular(24),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            isActive ? Icons.circle : Icons.check_circle_outline,
-            color: isActive ? const Color(0xFF007A61) : Colors.blueGrey,
+            isTerminal ? Icons.check_circle_outline : Icons.circle,
+            color: statusColor,
             size: 16,
           ),
           const SizedBox(width: 5),
-          Text(
-            context.tr(isActive ? 'orderAwaiting' : 'orderCompleted'),
-            style: AppTextConstants.bodyStyle(context).copyWith(
-              fontSize: 13,
-              color: isActive ? AppColors.primary : Colors.blueGrey,
-            ),
+          AppText(
+            text: statusKey,
+            style: AppTextConstants.bodyStyle(context).copyWith(fontSize: 13),
+            color: statusColor,
           ),
         ],
       ),
