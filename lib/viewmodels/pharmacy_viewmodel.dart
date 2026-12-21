@@ -115,6 +115,8 @@ class PharmacyViewModel extends ChangeNotifier {
   Future<PharmacyRequestsPageResult> getRequests({
     required int page,
     int limit = 10,
+    String sort = 'latest',
+    String responseStatus = 'all',
   }) async {
     try {
       final accessToken = await _sessionStorage.readAccessToken();
@@ -124,9 +126,20 @@ class PharmacyViewModel extends ChangeNotifier {
         );
       }
 
+      final queryParameters = <String, String>{
+        'page': '$page',
+        'limit': '$limit',
+      };
+      if (sort != 'latest' || responseStatus != 'all') {
+        queryParameters['sort'] = sort;
+      }
+      if (responseStatus != 'all') {
+        queryParameters['responseStatus'] = responseStatus;
+      }
+
       final endpoint = Uri(
         path: ApiEndpoints.pharmacyRequests,
-        queryParameters: {'page': '$page', 'limit': '$limit'},
+        queryParameters: queryParameters,
       ).toString();
       final response = await _api.get(
         endpoint,

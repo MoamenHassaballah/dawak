@@ -39,6 +39,8 @@ class _PharmacyRequestsHistoryPageState
   bool _isLoadingMore = false;
   PharmacyProfileFailure? _initialFailure;
   PharmacyProfileFailure? _loadMoreFailure;
+  String _sort = 'latest';
+  String _responseStatus = 'all';
 
   @override
   void initState() {
@@ -92,7 +94,12 @@ class _PharmacyRequestsHistoryPageState
       }
     });
 
-    final result = await _viewModel.getRequests(page: page, limit: 10);
+    final result = await _viewModel.getRequests(
+      page: page,
+      limit: 10,
+      sort: _sort,
+      responseStatus: _responseStatus,
+    );
     if (result.failure == PharmacyProfileFailure.unauthorized ||
         result.failure == PharmacyProfileFailure.missingSession) {
       unawaited(OneSignalService.logout());
@@ -151,6 +158,85 @@ class _PharmacyRequestsHistoryPageState
     );
   }
 
+  Future<void> _openFilter() async {
+    var selectedSort = _sort;
+    var selectedResponseStatus = _responseStatus;
+
+    final filters = await showDialog<({String sort, String responseStatus})>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const AppText(text: 'filterRequests'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AppText(
+                  text: 'sortBy',
+                  style: AppTextConstants.subheadingStyle(context),
+                ),
+                ...['latest', 'oldest'].map(
+                  (value) => RadioListTile<String>(
+                    value: value,
+                    groupValue: selectedSort,
+                    activeColor: AppColors.primary,
+                    contentPadding: EdgeInsets.zero,
+                    title: AppText(text: value),
+                    onChanged: (newValue) =>
+                        setDialogState(() => selectedSort = newValue!),
+                  ),
+                ),
+                const Divider(),
+                AppText(
+                  text: 'responseStatus',
+                  style: AppTextConstants.subheadingStyle(context),
+                ),
+                ...['all', 'responded', 'notresponded'].map(
+                  (value) => RadioListTile<String>(
+                    value: value,
+                    groupValue: selectedResponseStatus,
+                    activeColor: AppColors.primary,
+                    contentPadding: EdgeInsets.zero,
+                    title: AppText(text: value),
+                    onChanged: (newValue) => setDialogState(
+                      () => selectedResponseStatus = newValue!,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const AppText(text: 'cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop((
+                sort: selectedSort,
+                responseStatus: selectedResponseStatus,
+              )),
+              child: const AppText(text: 'apply', color: Colors.white),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (!mounted || filters == null) {
+      return;
+    }
+    if (_sort == filters.sort && _responseStatus == filters.responseStatus) {
+      return;
+    }
+    setState(() {
+      _sort = filters.sort;
+      _responseStatus = filters.responseStatus;
+    });
+    await _loadPage(reset: true);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -158,11 +244,23 @@ class _PharmacyRequestsHistoryPageState
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8),
-          child: AppText(
-            text: 'requestsHistory',
-            style: AppTextConstants.headingStyle(
-              context,
-            ).copyWith(fontSize: 24, color: AppColors.primary),
+          child: Row(
+            children: [
+              Expanded(
+                child: AppText(
+                  text: 'requestsHistory',
+                  style: AppTextConstants.headingStyle(
+                    context,
+                  ).copyWith(fontSize: 24, color: AppColors.primary),
+                ),
+              ),
+              IconButton(
+                onPressed: _openFilter,
+                tooltip: context.tr('filterRequests'),
+                icon: const Icon(Icons.filter_list),
+                color: AppColors.primary,
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 16),

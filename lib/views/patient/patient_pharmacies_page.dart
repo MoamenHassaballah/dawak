@@ -47,8 +47,9 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
   bool _hasNextPage = true;
   bool _isLoadingInitial = true;
   bool _isLoadingMore = false;
+  bool _isResolvingLocation = false;
   String _searchQuery = '';
-  String? _sort;
+  String? _sort = 'nearest';
   Position? _userPosition;
   String? _initialError;
   String? _loadMoreError;
@@ -62,7 +63,7 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
     _scrollController.addListener(_handleScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        _loadPage(reset: true);
+        _initializePage();
       }
     });
   }
@@ -104,6 +105,42 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
     if (_scrollController.position.extentAfter < 240) {
       _loadPage(reset: false);
     }
+  }
+
+  Future<void> _initializePage() async {
+    if (!mounted) {
+      return;
+    }
+
+    setState(() => _isResolvingLocation = true);
+    Position? position;
+    try {
+      position = await _getUserPosition().timeout(
+        const Duration(seconds: 5),
+        onTimeout: () {
+          _showLocationError('locationTimeout');
+          return null;
+        },
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isResolvingLocation = false);
+      }
+    }
+
+    if (!mounted || position == null) {
+      if (mounted) {
+        setState(() {
+          _isLoadingInitial = false;
+          _initialError = null;
+        });
+        await _loadPage(reset: true);
+      }
+      return;
+    }
+
+    _userPosition = position;
+    await _loadPage(reset: true);
   }
 
   Future<void> _openFilter() async {
@@ -152,12 +189,30 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
       ),
     );
 
-    if (!mounted || selectedSort == null || selectedSort == _sort) {
+    final requiresLocation =
+        selectedSort == 'nearest' || selectedSort == 'farthest';
+    if (!mounted ||
+        selectedSort == null ||
+        (selectedSort == _sort && !requiresLocation)) {
       return;
     }
 
-    if (selectedSort == 'nearest' || selectedSort == 'farthest') {
-      final position = await _getUserPosition();
+    if (requiresLocation) {
+      setState(() => _isResolvingLocation = true);
+      Position? position;
+      try {
+        position = await _getUserPosition().timeout(
+          const Duration(seconds: 5),
+          onTimeout: () {
+            _showLocationError('locationTimeout');
+            return null;
+          },
+        );
+      } finally {
+        if (mounted) {
+          setState(() => _isResolvingLocation = false);
+        }
+      }
       if (!mounted || position == null) {
         return;
       }
@@ -189,12 +244,17 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
         return null;
       }
 
-      return await Geolocator.getCurrentPosition(
+      final position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 20),
+          timeLimit: Duration(seconds: 5),
         ),
       );
+      if (!position.latitude.isFinite || !position.longitude.isFinite) {
+        _showLocationError('locationUnavailable');
+        return null;
+      }
+      return position;
     } on TimeoutException {
       _showLocationError('locationTimeout');
     } on LocationServiceDisabledException {
@@ -263,7 +323,10 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
           'page': '$page',
           'limit': '$_pageSize',
           if (_searchQuery.isNotEmpty) 'search': _searchQuery,
-          if (_sort != null) 'sort': _sort!,
+          if (_sort != null &&
+              !((_sort == 'nearest' || _sort == 'farthest') &&
+                  _userPosition == null))
+            'sort': _sort!,
           if ((_sort == 'nearest' || _sort == 'farthest') &&
               _userPosition != null) ...{
             'latitude': '${_userPosition!.latitude}',
@@ -440,7 +503,7 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_initialError != null && _pharmacies.isEmpty) {
-      return _errorMessage(_initialError!, () => _loadPage(reset: true));
+      return _errorMessage(_initialError!, _initializePage);
     }
     if (_pharmacies.isEmpty) {
       return Center(
@@ -488,60 +551,71 @@ class _PatientPharmaciesPageState extends State<PatientPharmaciesPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-      child: Column(
-        children: [
-          Row(
-            textDirection: ui.TextDirection.ltr,
+    return Stack(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Column(
             children: [
-              IconButton(
-                onPressed: _openFilter,
-                tooltip: context.tr('filterPharmacies'),
-                icon: Icon(Icons.tune, color: AppColors.primary),
+              Row(
+                textDirection: ui.TextDirection.ltr,
+                children: [
+                  IconButton(
+                    onPressed: _openFilter,
+                    tooltip: context.tr('filterPharmacies'),
+                    icon: Icon(Icons.tune, color: AppColors.primary),
+                  ),
+                  const Spacer(),
+                  AppText(
+                    text: 'pharmacies',
+                    style: AppTextConstants.headingStyle(
+                      context,
+                    ).copyWith(fontSize: 24),
+                  ),
+                ],
               ),
-              const Spacer(),
-              AppText(
-                text: 'pharmacies',
-                style: AppTextConstants.headingStyle(
-                  context,
-                ).copyWith(fontSize: 24),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _searchController,
+                textAlign: TextAlign.start,
+                decoration: InputDecoration(
+                  hintText: context.tr('searchPlaceholder'),
+                  hintStyle: AppTextConstants.bodyStyle(
+                    context,
+                  ).copyWith(color: AppColors.grey),
+                  filled: true,
+                  fillColor: Colors.white,
+                  suffixIcon: Icon(Icons.search, color: AppColors.primary),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(color: AppColors.stroke),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(color: AppColors.primary),
+                  ),
+                ),
+                onChanged: _onSearchChanged,
+                onSubmitted: _submitSearch,
+                onTapOutside: (_) => FocusScope.of(context).unfocus(),
               ),
+              const SizedBox(height: 4),
+              Expanded(child: _buildPharmacyList()),
             ],
           ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _searchController,
-            textAlign: TextAlign.start,
-            decoration: InputDecoration(
-              hintText: context.tr('searchPlaceholder'),
-              hintStyle: AppTextConstants.bodyStyle(
-                context,
-              ).copyWith(color: AppColors.grey),
-              filled: true,
-              fillColor: Colors.white,
-              suffixIcon: Icon(Icons.search, color: AppColors.primary),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 14,
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide(color: AppColors.stroke),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide(color: AppColors.primary),
-              ),
+        ),
+        if (_isResolvingLocation)
+          const Positioned.fill(
+            child: ColoredBox(
+              color: Color(0x66000000),
+              child: Center(child: CircularProgressIndicator()),
             ),
-            onChanged: _onSearchChanged,
-            onSubmitted: _submitSearch,
-            onTapOutside: (_) => FocusScope.of(context).unfocus(),
           ),
-          const SizedBox(height: 4),
-          Expanded(child: _buildPharmacyList()),
-        ],
-      ),
+      ],
     );
   }
 }

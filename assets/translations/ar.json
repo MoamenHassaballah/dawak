@@ -130,6 +130,11 @@
     "loginSignupHeading": "تسجيل الدخول / إنشاء حساب",
     "loginSignupSubheading": "يجب عليك تسجيل الدخول لعرض تفاصيل ملفك الشخصي",
     "requestsHistory": "سجل الطلبات",
+    "filterRequests": "تصفية الطلبات",
+    "sortBy": "الترتيب حسب",
+    "responded": "تم الرد",
+    "notresponded": "لم يتم الرد",
+    "apply": "تطبيق",
     "patientGreeting": "أهلاً بك 👋",
     "patientGreetingWithName": "أهلاً {name} 👋",
     "patientGreetingLoadError": "تعذر تحميل بيانات المستخدم.",
@@ -327,5 +332,6 @@
     "sessionExpiredTitle": "انتهت صلاحية الجلسة",
     "retry": "إعادة المحاولة",
     "save": "حفظ",
-    "cancel": "إلغاء"
+    "cancel": "إلغاء",
+    "all": "الكل"
 }

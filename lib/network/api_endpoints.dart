@@ -6,11 +6,9 @@ class ApiEndpoints {
 
   static String get baseUrl {
     if (Platform.isAndroid) {
-      return 'http://10.0.2.2:3001/';
-      //"https://dawak-backend.vercel.app/"; //'http://10.0.2.2:3001/';
+      return 'http://10.0.2.2:3001/'; //"https://dawak-backend.vercel.app/"; //'http://10.0.2.2:3001/';
     } else if (Platform.isIOS || Platform.isMacOS || Platform.isLinux) {
-      return 'http://localhost:3001/';
-      "https://dawak-backend.vercel.app/"; // //'http://localhost:3001/';
+      return 'http://localhost:3001/'; //"https://dawak-backend.vercel.app/"; // //'http://localhost:3001/';
     }
 
     throw UnsupportedError('Unsupported platform');

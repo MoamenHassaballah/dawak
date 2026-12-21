@@ -130,6 +130,11 @@
     "loginSignupHeading": "Login/Signup",
     "loginSignupSubheading": "You need to login to view your profile details",
     "requestsHistory": "Requests History",
+    "filterRequests": "Filter requests",
+    "sortBy": "Sort by",
+    "responded": "Responded",
+    "notresponded": "Not responded",
+    "apply": "Apply",
     "patientGreeting": "Hello there 👋",
     "patientGreetingWithName": "Hello, {name} 👋",
     "patientGreetingLoadError": "Could not load your profile.",
@@ -327,5 +332,5 @@
     "sessionExpiredTitle": "Session expired",
     "retry": "Retry",
     "save": "Save",
-    "cancel": "Cancel"
+    "all": "all"
 }

@@ -281,7 +281,7 @@ class _RequestStatusRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final normalizedStatus = request.status?.toLowerCase();
     final statusKey = switch (normalizedStatus) {
-      'pending' => 'requestStatusPending',
+      'pending' when request.hasResponded != true => 'requestStatusPending',
       'active' || 'searching' || 'in_progress' => 'requestStatusActive',
       'expired' => 'requestStatusExpired',
       'completed' || 'complete' => 'requestStatusCompleted',
