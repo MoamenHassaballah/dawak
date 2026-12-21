@@ -10,6 +10,7 @@ import 'package:dawak/views/pharmacy/pharmacy_account_update_sheets.dart';
 import 'package:dawak/views/views_constants/app_colors.dart';
 import 'package:dawak/views/views_constants/app_text_constants.dart';
 import 'package:dawak/views/widgets/app_text.dart';
+import 'package:dawak/views/widgets/language_selection_section.dart';
 import 'package:dawak/views/widgets/session_expired_dialog.dart';
 import 'package:dawak/viewmodels/pharmacy_viewmodel.dart';
 import 'package:easy_localization/easy_localization.dart';
@@ -563,6 +564,8 @@ class _PharmacyAccountPageState extends State<PharmacyAccountPage> {
               ],
             ),
           ),
+          const SizedBox(height: 24),
+          const LanguageSelectionSection(),
           const SizedBox(height: 24),
           Material(
             color: Colors.white,

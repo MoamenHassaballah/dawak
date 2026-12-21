@@ -65,13 +65,17 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage>
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                context.tr(
-                  isConnected ? 'receivingRequests' : 'realtimeDisconnected',
+              Flexible(
+                child: Text(
+                  context.tr(
+                    isConnected ? 'receivingRequests' : 'realtimeDisconnected',
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextConstants.bodyStyle(
+                    context,
+                  ).copyWith(color: Colors.white, fontSize: 12),
                 ),
-                style: AppTextConstants.bodyStyle(
-                  context,
-                ).copyWith(color: Colors.white, fontSize: 12),
               ),
               const SizedBox(width: 6),
               isConnected
@@ -141,11 +145,15 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage>
                       children: [
                         const Icon(Icons.waving_hand, color: Color(0xFFFFC44D)),
                         const SizedBox(width: 7),
-                        Text(
-                          context.tr('pharmacyGreeting'),
-                          style: AppTextConstants.subheadingStyle(
-                            context,
-                          ).copyWith(color: Colors.white, fontSize: 20),
+                        Expanded(
+                          child: Text(
+                            context.tr('pharmacyGreeting'),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTextConstants.subheadingStyle(
+                              context,
+                            ).copyWith(color: Colors.white, fontSize: 18),
+                          ),
                         ),
                       ],
                     ),
@@ -154,6 +162,8 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage>
                       pharmacyName?.isNotEmpty == true
                           ? pharmacyName!
                           : context.tr('notProvided'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.start,
                       style: AppTextConstants.subheadingStyle(
                         context,
@@ -174,6 +184,8 @@ class _PharmacyMainRequestsPageState extends State<PharmacyMainRequestsPage>
                             pharmacyAddress?.isNotEmpty == true
                                 ? pharmacyAddress!
                                 : context.tr('notProvided'),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                             style: AppTextConstants.bodyStyle(
                               context,
                             ).copyWith(color: AppColors.accent, fontSize: 13),

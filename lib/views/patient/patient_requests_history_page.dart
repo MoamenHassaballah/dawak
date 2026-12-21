@@ -18,11 +18,15 @@ class PatientRequestsHistoryPage extends StatefulWidget {
     this.requestsRepository,
     this.responseStream,
     this.sessionStorage,
+    this.onRequestSelected,
+    this.showTitle = true,
   });
 
   final PatientRequestsRepository? requestsRepository;
   final Stream<Map<String, dynamic>>? responseStream;
   final AuthSessionStorage? sessionStorage;
+  final ValueChanged<Map<String, dynamic>>? onRequestSelected;
+  final bool showTitle;
 
   @override
   State<PatientRequestsHistoryPage> createState() =>
@@ -312,6 +316,11 @@ class _PatientRequestsHistoryPageState
   }
 
   Future<void> _openRequestDetails(Map<String, dynamic> request) async {
+    final onRequestSelected = widget.onRequestSelected;
+    if (onRequestSelected != null) {
+      onRequestSelected(Map<String, dynamic>.from(request));
+      return;
+    }
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => PatientRequestDetailsPage(
@@ -355,13 +364,15 @@ class _PatientRequestsHistoryPageState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          AppText(
-            text: 'requestsHistory',
-            style: AppTextConstants.headingStyle(
-              context,
-            ).copyWith(fontSize: 24),
-          ),
-          const SizedBox(height: 16),
+          if (widget.showTitle) ...[
+            AppText(
+              text: 'requestsHistory',
+              style: AppTextConstants.headingStyle(
+                context,
+              ).copyWith(fontSize: 24),
+            ),
+            const SizedBox(height: 16),
+          ],
           Expanded(
             child: _isLoadingInitial && _requests.isEmpty
                 ? const Center(child: CircularProgressIndicator())

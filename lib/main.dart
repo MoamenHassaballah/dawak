@@ -26,11 +26,12 @@ Future<void> main() async {
 
   runApp(
     EasyLocalization(
-      supportedLocales: [Locale('en'), Locale('ar')],
+      supportedLocales: const [Locale('en'), Locale('ar')],
       path: 'assets/translations',
-      fallbackLocale: Locale('en'),
-      startLocale: Locale("ar"),
-      child: MyApp(),
+      fallbackLocale: const Locale('ar'),
+      startLocale: const Locale('ar'),
+      saveLocale: true,
+      child: const MyApp(),
     ),
   );
 }

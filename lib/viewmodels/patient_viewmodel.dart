@@ -127,6 +127,7 @@ class PatientViewModel extends ChangeNotifier {
     required String name,
     Uint8List? imageBytes,
     String? imageContentType,
+    String? imageUrl,
   }) async {
     if (_isLoading) {
       return const PatientRequestResult.failure(PatientProfileFailure.server);
@@ -141,8 +142,8 @@ class PatientViewModel extends ChangeNotifier {
         );
       }
 
-      final imageUrl = imageBytes == null
-          ? null
+      final requestImageUrl = imageBytes == null
+          ? imageUrl?.trim()
           : await _uploadRequestImage(
               userId: credentials.userId,
               accessToken: credentials.accessToken,
@@ -154,8 +155,8 @@ class PatientViewModel extends ChangeNotifier {
       if (trimmedName.isNotEmpty) {
         requestData['name'] = trimmedName;
       }
-      if (imageUrl != null) {
-        requestData['image'] = imageUrl;
+      if (requestImageUrl?.isNotEmpty == true) {
+        requestData['image'] = requestImageUrl;
       }
 
       final response = await _api.post(

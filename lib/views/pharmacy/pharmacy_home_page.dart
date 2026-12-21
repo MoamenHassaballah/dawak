@@ -114,10 +114,10 @@ class _PharmacyHomePageState extends State<PharmacyHomePage> {
 
         selectedLabelStyle: AppTextConstants.subheadingStyle(
           context,
-        ).copyWith(fontSize: 15),
+        ).copyWith(fontSize: 12),
         unselectedLabelStyle: AppTextConstants.bodyStyle(
           context,
-        ).copyWith(fontSize: 12),
+        ).copyWith(fontSize: 10),
       ),
     );
   }
